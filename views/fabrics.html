@@ -1,3 +1,10 @@
-    <s-section>
-      <s-paragraph>The brand's fabrics, swatch photos, families and colours are checked here. Built in v3.</s-paragraph>
+    <s-section heading="Fabrics">
+      <s-paragraph>Check each fabric before it is created: the swatch photo, the family, the colour and the colour group. The app suggests them from the CFS swatch photos and the names. Nothing is written to the store here: <b>Save</b> keeps your choices for this brand, and the next dry run uses them.</s-paragraph>
+      <div id="fab-note" class="muted"></div>
+      <div class="row">
+        <s-button id="btn-fab-save" variant="primary" hidden>Save fabrics for this brand</s-button>
+        <span id="fab-status" class="muted"></span>
+      </div>
+      <div class="scroll"><table class="grid" id="fab-table"></table></div>
+      <datalist id="groups"></datalist>
     </s-section>

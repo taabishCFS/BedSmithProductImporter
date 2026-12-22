@@ -31,6 +31,9 @@ const { executePlan } = require('../lib/create/execute');
 const lifecycle = require('../lib/create/lifecycle');
 const undo = require('../lib/create/undo');
 const jobs = require('../lib/create/jobs');
+const axios = require('axios');
+const { suggestFamilies } = require('../lib/create/names');
+const { suggestColour } = require('../lib/create/colour');
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 60 * 1024 * 1024, files: 12 } });
@@ -188,11 +191,7 @@ const getClient = async () => session.clientFor(await session.accessTokenForJob(
 const need = s => { if (!s.result) { const e = new Error('Read the files and answer the size questions first'); e.status = 400; throw e; } };
 const FRESH_MS = 60 * 60 * 1000;
 
-async function buildFor(s, client, scope, exclude, progress) {
-  need(s);
-  const brand = s.brand;
-  const names = [...new Set(s.result.products.filter(p => p.status === 'ready').flatMap(p => p.fabrics))];
-  // swatches: one CFS product page per brand, cached
+async function ensureSwatches(s, names, brand, progress) {
   if (names.length && !s.swatch) {
     progress && progress('Reading swatch photos from the CFS product page');
     // CFS pages differ by product type and its search is fuzzy: try several products (divans first) until one gives the swatches
@@ -204,6 +203,13 @@ async function buildFor(s, client, scope, exclude, progress) {
     }
     if (!s.swatch) s.swatch = { swatches: new Map(), missing: names, error: lastError };
   }
+}
+
+async function buildFor(s, client, scope, exclude, progress) {
+  need(s);
+  const brand = s.brand;
+  const names = [...new Set(s.result.products.filter(p => p.status === 'ready').flatMap(p => p.fabrics))];
+  await ensureSwatches(s, names, brand, progress);
   // photos: check the links of the products that will be made
   s.photoStatus = s.photoStatus || new Map();
   const urls = s.result.products.filter(p => p.status === 'ready').flatMap(p => s.fields.get(p.handle).images);
@@ -212,7 +218,7 @@ async function buildFor(s, client, scope, exclude, progress) {
   progress && progress('Reading what is already in the store');
   const ranges = rangesFor(s);
   const state = await readStoreState(client, { vendor: brand.vendor, collectionHandles: (ranges?.ranges || []).map(r => r.handle), rangeHandle: slug(brand.vendor) });
-  const plan = buildPlan({ brand, result: s.result, fields: s.fields, ranges, state, swatches: s.swatch?.swatches, photoStatus: s.photoStatus, scope, exclude });
+  const plan = buildPlan({ brand, result: s.result, fields: s.fields, ranges, state, swatches: s.swatch?.swatches, photoStatus: s.photoStatus, scope, exclude, fabricOverrides: s.profile.fabrics || {} });
   if (s.swatch?.error) plan.problems.push({ level: 'warning', text: `Swatch photos: ${s.swatch.error}` });
   else if (s.swatch?.missing?.length) plan.problems.push({ level: 'warning', text: `${s.swatch.missing.length} fabric names were not found on the CFS page: ${s.swatch.missing.slice(0, 4).join(', ')}${s.swatch.missing.length > 4 ? '…' : ''}` });
   return { plan, state, ranges };
@@ -315,6 +321,43 @@ router.post('/publish-collections', express.json({ limit: '1mb' }), (req, res, n
       return { runId: run.id, ...out, total: cols.length };
     });
     res.json({ jobId: job.id });
+  } catch (err) { next(err); }
+});
+
+// Fabrics page: swatch, suggested family / colour / group; the team edits and saves (kept per brand with the setup)
+router.get('/fabrics', async (req, res, next) => {
+  try {
+    const s = getSession(req.query.sessionId);
+    need(s);
+    const names = [...new Set(s.result.products.filter(p => p.status === 'ready').flatMap(p => p.fabrics))];
+    await ensureSwatches(s, names, s.brand);
+    const family = suggestFamilies(names);
+    s.colours = s.colours || new Map();
+    const todo = names.filter(n => !s.colours.has(n) && s.swatch?.swatches.get(n));
+    let i = 0;
+    await Promise.all(Array.from({ length: Math.min(6, todo.length) }, async () => {
+      while (i < todo.length) {
+        const n = todo[i++];
+        try { const r = await axios.get(s.swatch.swatches.get(n), { responseType: 'arraybuffer', timeout: 30000 }); s.colours.set(n, await suggestColour(Buffer.from(r.data))); }
+        catch (_) { s.colours.set(n, null); }
+      }
+    }));
+    const saved = s.profile.fabrics || {};
+    res.json({ error: s.swatch?.error || null, saved: Object.keys(saved).length,
+      fabrics: names.map(n => ({ name: n, swatchUrl: s.swatch?.swatches.get(n) || '', suggested: { family: family.get(n), colour: s.colours.get(n)?.hex || '', colourGroup: s.colours.get(n)?.group || '' }, confirmed: saved[n] || null })),
+      groups: ['Greys', 'Neutrals', 'Blues', 'Greens', 'Browns', 'Reds & pinks', 'Purples', 'Blacks'] });
+  } catch (err) { next(err); }
+});
+
+router.put('/fabrics', express.json({ limit: '1mb' }), async (req, res, next) => {
+  try {
+    const s = getSession(req.body.sessionId);
+    const cleaned = brandSetup.cleanProfile({ fabrics: req.body.fabrics }).fabrics;
+    s.profile = { ...s.profile, fabrics: cleaned };
+    const saved = await brandSetup.save(req.shopify, s.brand.key, s.profile);
+    s.profile = saved;
+    s.plan = null;   // the dry run is out of date
+    res.json({ saved: Object.keys(saved.fabrics || {}).length });
   } catch (err) { next(err); }
 });
 

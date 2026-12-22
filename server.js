@@ -26,7 +26,7 @@ app.get('/health', (req, res) => res.json({ status: 'ok', time: new Date().toISO
 // ── Pages: one shared layout (App Bridge, Polaris, sidebar menu) around each view ──
 const PAGES = [
   { path: '/', view: 'import', title: 'Import brand', script: 'import.js' },
-  { path: '/fabrics', view: 'fabrics', title: 'Fabrics' },
+  { path: '/fabrics', view: 'fabrics', title: 'Fabrics', script: 'fabrics.js' },
   { path: '/collections', view: 'collections', title: 'Collections' },
   { path: '/review', view: 'review', title: 'Review' },
   { path: '/runs', view: 'runs', title: 'Runs', script: 'runs.js' },

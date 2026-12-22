@@ -218,3 +218,37 @@ test('fabric family is the word several fabrics share; sample SKU is upper case'
   assert.strictEqual(fam.get('French Ivory'), 'French');
   assert.strictEqual(sampleSku('Allora Grey'), 'SAMPLE-ALLORA-GREY');
 });
+
+const { suggestColour, groupFor } = require('../lib/create/colour');
+const sharp = require('sharp');
+const brandSetup = require('../lib/cfs/brandSetup');
+
+test('colour is read from the middle of a swatch photo, and grouped like the store (Greys, Neutrals, Blues…)', async () => {
+  const img = (hex) => sharp({ create: { width: 40, height: 40, channels: 3, background: hex } }).jpeg({ quality: 100 }).toBuffer();
+  const blue = await suggestColour(await img('#19549D'));
+  assert.strictEqual(blue.group, 'Blues');
+  assert.ok(Math.abs(parseInt(blue.hex.slice(1, 3), 16) - 0x19) < 6);
+  assert.strictEqual(groupFor('#8F92A4'), 'Greys');
+  assert.strictEqual(groupFor('#C9C8CD'), 'Neutrals');
+  assert.strictEqual(groupFor('#867D74'), 'Browns');
+  assert.strictEqual(groupFor('#797A65'), 'Greens');
+  assert.strictEqual(groupFor('#AC9A90'), 'Reds & pinks');
+});
+
+test('confirmed fabric values are cleaned and saved with the brand setup', () => {
+  const c = brandSetup.cleanProfile({ fabrics: { 'Moss Velvet': { family: ' Velvet ', colour: '#aabbcc', colourGroup: 'Greens', swatchUrl: 'javascript:x' }, Bad: { colour: 'red' } } });
+  assert.deepStrictEqual(c.fabrics, { 'Moss Velvet': { family: 'Velvet', colour: '#AABBCC', colourGroup: 'Greens' } });
+});
+
+real('confirmed fabric values reach the plan and the Fabric entry', () => withFake(SEED(), async f => {
+  const d = brandData();
+  const name = d.names[0];
+  const plan = buildPlan({ ...d, state: await stateFor(d), swatches: d.swatches, fabricOverrides: { [name]: { family: 'Mine', colour: '#112233', colourGroup: 'Blues' } } });
+  const fab = plan.fabrics.find(x => x.name === name);
+  assert.deepStrictEqual([fab.family, fab.colour, fab.colourGroup], ['Mine', '#112233', 'Blues']);
+  assert.ok(plan.problems.some(x => /no colour yet/.test(x.text)), 'unconfirmed fabrics are flagged');
+  const run = undoLog.startRun('import-brand', 'test', 'bed-monkey'); runIds.push(run.id);
+  await executePlan(plan, { getClient, run, state: await stateFor(d) });
+  const made = f.st.fabrics.get(fab.handle).fields.map(x => `${x.key}=${x.value}`);
+  assert.ok(made.includes('colour=#112233') && made.includes('colour_group=Blues') && made.includes('family=Mine'));
+}));

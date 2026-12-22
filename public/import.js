@@ -24,6 +24,7 @@
     try {
       const r = await api('/api/import/upload', { method: 'POST', body: fd });
       state.sessionId = r.sessionId;
+      sessionStorage.setItem('bedsmith.session', r.sessionId);
       state.profile = { answers: {}, names: {}, optionNames: {} };
       const out = clear($('upload-result'));
       out.append(h('table', { class: 'grid' },
