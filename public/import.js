@@ -60,6 +60,7 @@
       sessionStorage.setItem('bedsmith.session', r.sessionId);
       state.profile = { answers: {}, names: {}, optionNames: {} };
       state.hasOptions = r.optionProducts > 0;
+      state.optionProducts = r.optionProducts;
       renderSlots(r.files, r);
       const kinds = fresh.map(f => { const x = r.files.find(y => y.name === f.name); return `${f.name} → ${x ? x.label : 'added'}`; });
       if (r.brand) {
@@ -171,6 +172,7 @@
         h('h4', {}, `${qi + 1}. Which sizes is the "${q.choice}" extra sold in?`),
         h('div', {}, `CFS gives ${priceText} for it, but this brand has ${sizes.length} sizes and the file doesn't say which ones it applies to.`,
           exactly ? ` Tick exactly ${n}: the prices go to the ticked sizes in order, smallest first.` : ' Every ticked size gets that price.'),
+        state.hasOptions ? h('div', { class: 'muted' }, `Why is it still asked? The options file you added covers only ${state.optionProducts} of the ${d.stats.products} products, and not these ${q.products}. Answer once, press "Save setup for this brand", and it is not asked again for this brand.`) : null,
         h('div', { class: 'muted' }, `Affects ${q.products} product${q.products > 1 ? 's' : ''} in ${q.ranges.join(', ')}, for example ${q.sampleTitles.slice(0, 2).join('; ')}.`),
         h('div', { class: 'chips' }, h('span', { class: 'muted' }, 'Quick pick:'), ...chips.map(([label, list]) => h('button', { class: 'chip', on: { click: () => setTicked(list) } }, label))),
         h('div', { class: 'chips' }, ...boxes),
