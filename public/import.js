@@ -15,25 +15,56 @@
   const busy = (btn, on) => { if (on) btn.setAttribute('loading', ''); else btn.removeAttribute('loading'); btn.disabled = on; };
 
   // ── 1. upload ──
-  async function readFiles() {
-    const input = $('files');
-    if (!input.files.length) return showError('Choose the CFS files first.');
+  // The files the team has added so far. Every change uploads them all again (the server keeps nothing between uploads).
+  const added = [];
+  const SLOT = { 'shopify-export': 'export', 'ranges-export': 'ranges', options: 'options' };
+
+  function addFiles(list) {
+    for (const f of list) if (!added.some(a => a.name === f.name && a.size === f.size)) added.push(f);
+    $('files').value = '';
+    return upload();
+  }
+
+  async function upload() {
+    if (!added.length) { renderSlots([]); return; }
     const fd = new FormData();
-    for (const f of input.files) fd.append('files', f);
-    busy($('btn-read'), true);
+    for (const f of added) fd.append('files', f);
+    $('drop').classList.add('busy');
     try {
       const r = await api('/api/import/upload', { method: 'POST', body: fd });
       state.sessionId = r.sessionId;
       sessionStorage.setItem('bedsmith.session', r.sessionId);
       state.profile = { answers: {}, names: {}, optionNames: {} };
-      const out = clear($('upload-result'));
-      out.append(h('table', { class: 'grid' },
-        h('tr', {}, h('th', {}, 'File'), h('th', {}, 'What it is'), h('th', {}, 'Rows')),
-        ...r.files.map(f => h('tr', {}, h('td', {}, f.name), h('td', {}, h('span', { class: `tag ${f.kind === 'unknown' ? 'bad' : f.kind === 'not-needed' ? '' : 'ok'}` }, f.label)), h('td', {}, f.rows)))));
-      if (r.brand) out.append(h('p', { class: 'muted' }, `Brand: ${r.brand.vendor}${r.brand.id ? ` (CFS ${r.brand.id})` : ''}. ${r.products} products${r.optionProducts ? `, ${r.optionProducts} covered by an options file` : ''}.`));
-      for (const m of r.missing) out.append(h('p', { class: 'muted' }, `Missing: ${m}.`));
+      state.hasOptions = r.optionProducts > 0;
+      renderSlots(r.files, r);
       if (r.brand) { document.getElementById('app-error').hidden = true; await analyse(); }
-    } catch (err) { showError(err.message); } finally { busy($('btn-read'), false); }
+      else { $('setup-section').hidden = true; $('preview-section').hidden = true; $('create-section').hidden = true; $('live-section').hidden = true; }
+    } catch (err) { showError(err.message); } finally { $('drop').classList.remove('busy'); }
+  }
+
+  function renderSlots(files, r) {
+    const bySlot = { export: [], ranges: [], options: [] }, other = [];
+    files.forEach(f => (SLOT[f.kind] ? bySlot[SLOT[f.kind]].push(f) : other.push(f)));
+    const need = { export: true, ranges: true, options: false };
+    for (const slot of ['export', 'ranges', 'options']) {
+      const list = clear($(`files-${slot}`)), have = bySlot[slot].length > 0;
+      $(`slot-${slot}`).className = `slot ${have ? 'ok' : need[slot] ? 'missing' : ''}`;
+      $(`tag-${slot}`).textContent = have ? '✓ Added' : need[slot] ? 'Required: not added yet' : 'Optional';
+      $(`tag-${slot}`).className = `tag ${have ? 'ok' : need[slot] ? 'need' : 'opt'}`;
+      for (const f of bySlot[slot]) list.append(fileRow(f, `${f.rows.toLocaleString()} rows`));
+    }
+    const out = clear($('upload-result'));
+    if (other.length) {
+      out.append(h('p', { class: 'muted' }, 'Other files (not used):'), h('div', { class: 'slot-files' }, ...other.map(f => fileRow(f, f.kind === 'unknown' ? 'not recognised: is it a CFS export?' : 'not needed, the Shopify export already has this'))));
+    }
+    if (r?.brand) out.append(h('p', {}, h('b', {}, `${r.brand.vendor}`), `${r.brand.id ? ` (CFS brand ${r.brand.id})` : ''}: ${r.products} products found${r.optionProducts ? `, ${r.optionProducts} covered by an options file` : ''}.`));
+    else if (added.length) out.append(h('p', { class: 'warnlist' }, 'Add the brand\'s Shopify export to continue.'));
+    if (r?.brand && !r.hasRanges) out.append(h('p', { class: 'warnlist' }, 'Add the ranges export too, otherwise the collections cannot be created.'));
+  }
+
+  function fileRow(f, note) {
+    return h('div', { class: 'file' }, h('span', {}, f.name, h('div', { class: 'muted' }, note)),
+      h('button', { class: 'x', title: 'Remove this file', on: { click: () => { const i = added.findIndex(a => a.name === f.name); if (i >= 0) added.splice(i, 1); upload().catch(e => showError(e.message)); } } }, '✕'));
   }
 
   // ── 2 + 3. analyse ──
@@ -58,22 +89,56 @@
 
   function renderQuestions(d) {
     const box = clear($('questions'));
-    if (!d.questions.length) { box.append(h('p', { class: 'muted' }, 'No size questions: every add-on price could be matched to a size.')); return; }
-    box.append(h('p', {}, h('b', {}, `${d.questions.length} size question${d.questions.length > 1 ? 's' : ''}`), ' (the files do not say which sizes these prices belong to; nothing is guessed).'));
-    for (const q of d.questions) {
-      const boxes = q.sizes.map(s => h('label', {}, h('input', { type: 'checkbox', 'data-size': s }), ' ', s));
-      const status = h('span', { class: 'muted' });
-      const apply = h('s-button', { on: { click: () => {
-        const ticked = boxes.map(l => l.querySelector('input')).filter(i => i.checked).map(i => i.dataset.size);
-        if (!(ticked.length === q.n || (q.n === 1 && ticked.length >= 1))) { status.textContent = q.n === 1 ? 'Tick at least one size.' : `Tick exactly ${q.n} sizes (there are ${q.n} prices).`; return; }
-        state.profile.answers[q.key] = ticked;
-        analyse(true).catch(e => showError(e.message));
-      } } }, 'Apply');
-      box.append(h('div', { class: 'q' },
-        h('div', {}, h('b', {}, q.choice), ` has ${q.n} price${q.n > 1 ? 's' : ''} (${q.prices.map(p => `£${p}`).join(', ')}) for ${q.sizes.length} sizes. Which sizes is it sold in?`),
-        h('div', { class: 'muted' }, `${q.products} product${q.products > 1 ? 's' : ''} (e.g. ${q.sample.join(', ')}); ranges: ${q.ranges.join(', ')}`),
-        h('div', { class: 'row' }, ...boxes, apply, status)));
+    const answered = Object.keys(state.profile.answers || {}).length;
+    if (!d.questions.length) {
+      box.append(h('div', { class: 'q done' }, h('b', {}, answered ? `✓ All ${answered} size question${answered > 1 ? 's' : ''} answered.` : '✓ No questions: every extra price could be matched to a size.'),
+        answered ? h('div', {}, h('s-button', { on: { click: () => { state.profile.answers = {}; analyse(true).catch(e => showError(e.message)); } } }, 'Change my answers')) : null));
+      return;
     }
+    box.append(h('p', {}, h('b', {}, `${d.questions.length} quick question${d.questions.length > 1 ? 's' : ''} to answer`), answered ? ` (${answered} already answered)` : '',
+      h('div', { class: 'muted' }, 'CFS lists the price of some extras but not which sizes they apply to. Nothing is guessed: tick the sizes, then confirm.',
+        state.hasOptions ? '' : ' Tip: adding the CFS options file in step 1 answers most of these automatically.')));
+    d.questions.forEach((q, qi) => {
+      const sizes = q.sizes, n = q.n;
+      const exactly = n > 1 && n <= sizes.length;
+      const need = exactly ? n : 1;
+      const status = h('span', { class: 'muted' });
+      const confirm = h('s-button', { variant: 'primary', disabled: true, on: { click: () => {
+        const t = ticked();
+        if (!valid(t)) return;
+        state.profile.answers[q.key] = t;
+        analyse(true).catch(e => showError(e.message));
+      } } }, 'Confirm this answer');
+      const boxes = sizes.map(sz => {
+        const input = h('input', { type: 'checkbox', 'data-size': sz });
+        const label = h('label', { class: 'sizebox' }, input, sz);
+        input.addEventListener('change', refresh);
+        return label;
+      });
+      const inputs = () => boxes.map(l => l.querySelector('input'));
+      const ticked = () => inputs().filter(i => i.checked).map(i => i.dataset.size);
+      const valid = t => (exactly ? t.length === n : t.length >= 1);
+      function setTicked(list) { inputs().forEach(i => { i.checked = list.includes(i.dataset.size); }); refresh(); }
+      function refresh() {
+        const t = ticked();
+        boxes.forEach(l => l.classList.toggle('on', l.querySelector('input').checked));
+        status.textContent = exactly ? `${t.length} of ${n} ticked${t.length > n ? ': too many' : ''}` : (t.length ? `${t.length} ticked` : 'Tick at least one size');
+        if (valid(t)) confirm.removeAttribute('disabled'); else confirm.setAttribute('disabled', '');
+      }
+      const chips = [];
+      if (!exactly || n === sizes.length) chips.push(['All sizes', sizes]);
+      if (exactly && n === sizes.length - 1) chips.push([`All except ${sizes[0]}`, sizes.slice(1)], [`All except ${sizes[sizes.length - 1]}`, sizes.slice(0, -1)]);
+      if (exactly && n < sizes.length - 1) chips.push([`The ${n} smallest`, sizes.slice(0, n)], [`The ${n} largest`, sizes.slice(-n)]);
+      const priceText = n === 1 ? `one price, £${q.prices[0]}` : `${n} prices (${q.prices.map(p => `£${p}`).join(', ')})`;
+      box.append(h('div', { class: 'q' },
+        h('h4', {}, `${qi + 1}. Which sizes is the "${q.choice}" extra sold in?`),
+        h('div', {}, `CFS gives ${priceText} for it, but this brand has ${sizes.length} sizes and the file doesn't say which ones it applies to.`,
+          exactly ? ` Tick exactly ${n}: the prices go to the ticked sizes in order, smallest first.` : ' Every ticked size gets that price.'),
+        h('div', { class: 'muted' }, `Affects ${q.products} product${q.products > 1 ? 's' : ''} in ${q.ranges.join(', ')}, for example ${q.sampleTitles.slice(0, 2).join('; ')}.`),
+        h('div', { class: 'chips' }, h('span', { class: 'muted' }, 'Quick pick:'), ...chips.map(([label, list]) => h('button', { class: 'chip', on: { click: () => setTicked(list) } }, label))),
+        h('div', { class: 'chips' }, ...boxes),
+        h('div', { class: 'row' }, confirm, status)));
+    });
   }
 
   function nameInput(value, placeholder) { return h('input', { type: 'text', value: value ?? '', placeholder: placeholder || '' }); }
@@ -290,7 +355,12 @@
   }
 
   const when = (id, fn) => $(id).addEventListener('click', () => fn().catch(err => showError(err.message)));
-  when('btn-read', async () => readFiles());
+  $('btn-choose').addEventListener('click', () => $('files').click());
+  $('files').addEventListener('change', () => addFiles([...$('files').files]).catch(e => showError(e.message)));
+  const drop = $('drop');
+  ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', e => addFiles([...e.dataTransfer.files].filter(f => /\.csv$/i.test(f.name) || f.type === 'text/csv')).catch(err => showError(err.message)));
   when('btn-update', async () => { state.collectNames && state.collectNames(); await analyse(true); });
   when('btn-save', save);
   when('btn-csv', downloadCsv);

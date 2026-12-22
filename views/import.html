@@ -5,11 +5,30 @@
       </s-stack>
     </s-section>
 
-    <s-section heading="1. Upload the brand's CFS files">
-      <s-paragraph>Upload the files exactly as downloaded from CFS: the brand's <b>Shopify export</b> and the <b>ranges export</b>. A CFS <b>options file</b> is optional and saves questions. Any number of files at once; the app works out what each one is.</s-paragraph>
-      <div class="row">
-        <input type="file" id="files" multiple accept=".csv,text/csv">
-        <s-button id="btn-read" variant="primary">Read files</s-button>
+    <s-section heading="1. Add the brand's CFS files">
+      <div id="drop" class="drop" tabindex="0">
+        <b>Drag all the brand's CSV files here</b>
+        <span class="muted">or</span>
+        <s-button id="btn-choose" variant="primary">Choose files</s-button>
+        <input type="file" id="files" multiple accept=".csv,text/csv" hidden>
+        <div class="muted">You can add them together or one at a time. The app works out which file is which, whatever it is called.</div>
+      </div>
+      <div class="slots">
+        <div class="slot" id="slot-export">
+          <div class="slot-head"><b>1. Shopify export</b><span class="tag need" id="tag-export">Required</span></div>
+          <div class="muted">The brand's product file from CFS, named like <code>shopify_export-bed-monkey-384-….csv</code>. It holds every product, size, price and photo.</div>
+          <div class="slot-files" id="files-export"></div>
+        </div>
+        <div class="slot" id="slot-ranges">
+          <div class="slot-head"><b>2. Ranges export</b><span class="tag need" id="tag-ranges">Required</span></div>
+          <div class="muted">The list of all CFS ranges, named like <code>ranges_export_….csv</code>. It is used to create the brand's collections. The same file works for every brand.</div>
+          <div class="slot-files" id="files-ranges"></div>
+        </div>
+        <div class="slot" id="slot-options">
+          <div class="slot-head"><b>3. Options file</b><span class="tag opt" id="tag-options">Optional</span></div>
+          <div class="muted">A CFS "Options" CSV for the brand's products (it has the columns <code>iProAttrParentId</code> and <code>headerTxt</code>). Not needed, but it answers the size questions for you. Add every one you have.</div>
+          <div class="slot-files" id="files-options"></div>
+        </div>
       </div>
       <div id="upload-result"></div>
     </s-section>

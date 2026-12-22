@@ -121,7 +121,7 @@ function summarise(s) {
   const brand = s.brand || {};
   const ranges = rangesFor(s);
   return {
-    brand, stats: r.stats, questions: r.questions.map(q => ({ ...q, products: q.products.length, sample: q.products.slice(0, 3) })),
+    brand, stats: r.stats, questions: r.questions.map(q => ({ ...q, products: q.products.length, sampleTitles: q.products.slice(0, 3).map(h => s.fields.get(h)?.title || h) })),
     freeByRule: r.freeByRule, setup: { choices: [...choices.values()], optionNames: [...optionNames.values()] },
     profile: s.profile, rows, ranges,
     fabrics: [...new Set(r.products.flatMap(p => p.fabrics))].length,
