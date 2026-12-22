@@ -215,16 +215,19 @@ async function ensureSwatches(s, names, brand, progress) {
   }
 }
 
-async function buildFor(s, client, scope, exclude, progress) {
+async function buildFor(s, client, scope, exclude, progress, opts = {}) {
+  const { photos = true, swatches = true } = opts;
   need(s);
   const brand = s.brand;
   const names = [...new Set(s.result.products.filter(p => p.status === 'ready').flatMap(p => p.fabrics))];
-  await ensureSwatches(s, names, brand, progress);
+  if (swatches) await ensureSwatches(s, names, brand, progress);
   // photos: check the links of the products that will be made
   s.photoStatus = s.photoStatus || new Map();
-  const urls = s.result.products.filter(p => p.status === 'ready').flatMap(p => s.fields.get(p.handle).images);
-  progress && progress(`Checking ${new Set(urls).size} photo links`);
-  await checkPhotos(urls, { known: s.photoStatus });
+  if (photos) {
+    const urls = s.result.products.filter(p => p.status === 'ready').flatMap(p => s.fields.get(p.handle).images);
+    progress && progress(`Checking ${new Set(urls).size} photo links`);
+    await checkPhotos(urls, { known: s.photoStatus });
+  }
   progress && progress('Reading what is already in the store');
   const ranges = rangesFor(s);
   const state = await readStoreState(client, { vendor: brand.vendor, collectionHandles: (ranges?.ranges || []).map(r => r.handle), rangeHandle: slug(brand.vendor) });
@@ -379,13 +382,47 @@ router.post('/update/preview', express.json({ limit: '1mb' }), (req, res, next) 
     need(s);
     const job = jobs.start('update-preview', async j => {
       const client = await getClient();
-      const { plan, state, ranges } = await buildFor(s, client, 'all', [], t => j.step(t));
+      const { plan, state, ranges } = await buildFor(s, client, 'all', [], t => j.step(t), { photos: false });
       j.step('Reading the brand\'s products from the store');
       const existing = await readBrandProducts(client, s.brand.vendor, n => j.step(`Read ${n} products from the store`));
       const diff = diffBrand({ brand: s.brand, brandHandle: plan.brandHandle, result: s.result, fields: s.fields, existing, plan, rangeTitles: (ranges?.ranges || []).map(r => r.title) });
       s.update = { plan, state, diff, existing, at: Date.now() };
       return { inStore: existing.length, inCfs: s.result.products.length, unchanged: diff.unchanged, counts: diff.counts, problems: plan.problems,
         changes: diff.changes.map(({ id, kind, handle, title, label, before, after, note, default: d, disabled }) => ({ id, kind, handle, title, label, before, after, note, default: d, disabled: !!disabled })) };
+    });
+    res.json({ jobId: job.id });
+  } catch (err) { next(err); }
+});
+
+// Store check: right after the files are read, what is already in the store and what would be new. Reads only, quick.
+router.post('/store-check', express.json({ limit: '1mb' }), (req, res, next) => {
+  try {
+    const s = getSession(req.body.sessionId);
+    need(s);
+    if (s.result.stats.needAnswers) { const e = new Error('Answer the size questions first'); e.status = 400; throw e; }
+    const job = jobs.start('update-preview', async j => {
+      const client = await getClient();
+      const { plan, existing, diff, ranges } = await (async () => {
+        const b = await buildFor(s, client, 'all', [], t => j.step(t), { photos: false, swatches: false });
+        j.step('Reading the brand\'s products from the store');
+        const ex = await readBrandProducts(client, s.brand.vendor);
+        return { ...b, existing: ex, diff: diffBrand({ brand: s.brand, brandHandle: b.plan.brandHandle, result: s.result, fields: s.fields, existing: ex, plan: b.plan, rangeTitles: (b.ranges?.ranges || []).map(r => r.title) }) };
+      })();
+      const c = plan.counts, ready = s.result.products.filter(p => p.status === 'ready');
+      const existingHandles = new Set(plan.products.filter(p => p.action === 'exists').map(p => p.handle));
+      const variantsInCfs = ready.reduce((a, p) => a + p.variants.length, 0);
+      const variantsOfExisting = ready.filter(p => existingHandles.has(p.handle)).reduce((a, p) => a + p.variants.length, 0);
+      const newVariantsOnExisting = diff.changes.filter(x => x.kind === 'new-variant').length;
+      const newVariantsOnNewProducts = variantsInCfs - variantsOfExisting;
+      const details = diff.changes.filter(x => !['new-product', 'fabric', 'collection', 'report'].includes(x.kind)).length;
+      return {
+        products: { inCfs: ready.length, exist: c.productsExist, create: c.productsCreate, notReady: c.productsSkipped },
+        variants: { inCfs: variantsInCfs, exist: variantsOfExisting - newVariantsOnExisting, create: newVariantsOnExisting + newVariantsOnNewProducts },
+        fabrics: { total: plan.fabrics.length, exist: c.fabricsExist, create: c.fabricsCreate, range: plan.fabricRange ? plan.fabricRange.action : null },
+        collections: { total: plan.collections.length, exist: c.collectionsExist, adopt: c.collectionsAdopt, create: c.collectionsCreate },
+        differences: details, optionMismatch: diff.changes.filter(x => x.kind === 'report' && /Options differ/.test(x.label)).length,
+        nothingToCreate: !c.productsCreate && !c.fabricsCreate && !c.collectionsCreate && !c.collectionsAdopt && !newVariantsOnExisting,
+        problems: plan.problems.filter(p => p.level === 'stop') };
     });
     res.json({ jobId: job.id });
   } catch (err) { next(err); }

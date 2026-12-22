@@ -123,6 +123,42 @@
     renderQuestions(d);
     renderNames(d);
     renderPreview(d);
+    storeCheck(d).catch(e => { $('store-check').textContent = `Could not check the store: ${e.message}`; });
+  }
+
+  // What is already in the store, and what would be new (reads only)
+  let checkToken = 0;
+  async function storeCheck(d) {
+    const section = $('check-section'), box = clear($('store-check'));
+    const mine = ++checkToken;
+    if (d.questions.length) { section.hidden = false; box.append(h('span', { class: 'muted' }, 'Answer the size questions above, then the app checks what is already in your store.')); return; }
+    section.hidden = false;
+    box.append(h('span', { class: 'status' }, h('span', { class: 'spin' }), h('span', {}, 'Checking your store: matching these products, variants, fabrics and collections…')));
+    const { jobId } = await api('/api/import/store-check', { method: 'POST', body: JSON.stringify({ sessionId: state.sessionId }) });
+    for (;;) {
+      const j = await api(`/api/import/job?jobId=${jobId}`);
+      if (mine !== checkToken) return;
+      if (j.error) { clear(box).append(h('p', { class: 'warnlist' }, j.error)); return; }
+      if (j.done) { renderStoreCheck(j.result); return; }
+      await new Promise(r => setTimeout(r, 1200));
+    }
+  }
+
+  function renderStoreCheck(r) {
+    const box = clear($('store-check'));
+    const n = x => Number(x).toLocaleString();
+    const row = (what, exist, create, extra) => h('tr', {}, h('td', {}, what), h('td', {}, h('b', {}, n(exist)), ' already in the store'), h('td', {}, create ? h('b', {}, `${n(create)} new, will be created`) : h('span', { class: 'muted' }, 'none new')), h('td', { class: 'muted' }, extra || ''));
+    box.append(h('div', { class: `status ${r.nothingToCreate ? 'ok' : ''}` }, h('span', {}, r.nothingToCreate ? `✓ Everything in these files is already in your store${r.differences ? `, but ${n(r.differences)} detail${r.differences > 1 ? 's differ' : ' differs'} from CFS. Open Update brand to review them.` : ', and nothing differs. There is nothing to do for this brand.'}` : `${n(r.products.create)} new product${r.products.create === 1 ? '' : 's'} would be created${r.products.exist ? `; ${n(r.products.exist)} already exist and are left alone` : ''}.`)),
+      h('table', { class: 'grid' }, h('tr', {}, h('th', {}, ''), h('th', {}, 'Matched in your store'), h('th', {}, 'New'), h('th', {}, '')),
+        row('Products', r.products.exist, r.products.create, `${n(r.products.inCfs)} in the CFS files`),
+        row('Variants (size / base / headboard combinations)', r.variants.exist, r.variants.create, `${n(r.variants.inCfs)} in the CFS files`),
+        row('Fabrics', r.fabrics.exist, r.fabrics.create, r.fabrics.range ? `Fabric range: ${r.fabrics.range === 'exists' ? 'already there' : 'new'}` : 'no fabrics'),
+        row('Collections', r.collections.exist + r.collections.adopt, r.collections.create, r.collections.adopt ? `${r.collections.adopt} exist but still need their CFS range ID` : '')));
+    if (r.optionMismatch) box.append(h('p', { class: 'warnlist' }, `${r.optionMismatch} product${r.optionMismatch > 1 ? 's have' : ' has'} different option names in the store (see Update brand).`));
+    if (r.problems.length) box.append(h('ul', { class: 'warnlist' }, ...r.problems.map(p => h('li', {}, `STOP: ${p.text}`))));
+    if (r.nothingToCreate && r.differences) box.append(h('p', {}, h('a', { href: '/update' }, 'Review the differences in Update brand →')));
+    $('create-section').hidden = r.nothingToCreate;
+    $('live-section').hidden = r.nothingToCreate && !r.products.exist;
   }
 
   function renderQuestions(d) {
