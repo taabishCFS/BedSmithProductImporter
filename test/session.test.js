@@ -31,3 +31,8 @@ test('padded or non-compact tokens are rejected', () => {
 test('missing server settings is a server error, not a login error', () => {
   assert.throws(() => verifyIdToken(sign(good()), { secret: '', apiKey: '', store: '', now: NOW }), { status: 500 });
 });
+
+test('spaces around the settings do not break the check', () => {
+  const tok = sign(good());
+  assert.strictEqual(verifyIdToken(tok, { secret: ` ${ENV.secret}\n`, apiKey: ` ${ENV.apiKey} `, store: ` ${ENV.store} `, now: NOW }).sub, '42');
+});
