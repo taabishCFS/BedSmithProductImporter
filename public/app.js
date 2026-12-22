@@ -1,5 +1,8 @@
 /* Shared page script: authenticated API calls, errors, and the connection check. */
 async function api(path, options = {}, retried = false) {
+  if (typeof shopify === 'undefined' || !shopify.idToken) {
+    throw new Error('This page is not running inside Shopify admin');
+  }
   const token = await shopify.idToken();   // short-lived; fetched fresh for each call
   const res = await fetch(path, {
     ...options,

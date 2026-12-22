@@ -2,7 +2,7 @@
 # client_id and application_url are filled in after the app is created in the Partner Dashboard.
 name = "Bed Smith Import"
 client_id = "REPLACE_WITH_CLIENT_ID"
-application_url = "https://bedsmith-import.onrender.com"
+application_url = "https://bedsmithproductimporter.onrender.com"
 embedded = true
 
 [access_scopes]
@@ -10,7 +10,7 @@ scopes = "read_products,write_products,read_files,write_files,read_publications,
 
 [auth]
 redirect_urls = [
-  "https://bedsmith-import.onrender.com/auth/callback"
+  "https://bedsmithproductimporter.onrender.com/auth/callback"
 ]
 
 [webhooks]
