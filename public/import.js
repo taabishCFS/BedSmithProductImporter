@@ -19,15 +19,38 @@
   const added = [];
   const SLOT = { 'shopify-export': 'export', 'ranges-export': 'ranges', options: 'options' };
 
+  function setStatus(kind, text) {
+    const el = $('upload-status');
+    if (!kind) { el.hidden = true; return; }
+    el.hidden = false;
+    el.className = `status ${kind === 'busy' ? '' : kind}`;
+    clear(el);
+    if (kind === 'busy') el.append(h('span', { class: 'spin' }));
+    el.append(h('span', {}, text));
+  }
+  function guessSlot(name) { return /ranges?[_ -]?export/i.test(name) ? 'ranges' : /options?/i.test(name) ? 'options' : /shopify[_ -]?export/i.test(name) ? 'export' : null; }
+  function showPending(list, slot) {
+    for (const f of list) {
+      const target = slot || guessSlot(f.name);
+      const box = target ? $(`files-${target}`) : $('upload-result');
+      if (target) $(`slot-${target}`).classList.add('busy');
+      box.append(h('div', { class: 'file pending' }, h('span', {}, f.name, h('div', { class: 'muted' }, 'Uploading…')), h('span', { class: 'spin' })));
+    }
+  }
   const expected = new Map();   // file name -> the box the team used for it
   function addFiles(list, slot) {
-    for (const f of list) { if (!added.some(a => a.name === f.name && a.size === f.size)) added.push(f); if (slot) expected.set(f.name, slot); }
+    if (!list.length) return Promise.resolve();
+    const fresh = list.filter(f => !added.some(a => a.name === f.name && a.size === f.size));
+    if (!fresh.length) { setStatus('ok', `${list.map(f => f.name).join(', ')} ${list.length > 1 ? 'were' : 'was'} already added.`); return Promise.resolve(); }
+    for (const f of fresh) { added.push(f); if (slot) expected.set(f.name, slot); }
     $('files').value = '';
-    return upload();
+    showPending(fresh, slot);                                         // show the file straight away
+    setStatus('busy', `Uploading ${fresh.map(f => f.name).join(', ')} (${(fresh.reduce((a, f) => a + f.size, 0) / 1048576).toFixed(1)} MB)…`);
+    return upload(fresh);
   }
 
-  async function upload() {
-    if (!added.length) { renderSlots([]); return; }
+  async function upload(fresh = []) {
+    if (!added.length) { renderSlots([]); setStatus(null); return; }
     const fd = new FormData();
     for (const f of added) fd.append('files', f);
     $('drop').classList.add('busy');
@@ -38,9 +61,17 @@
       state.profile = { answers: {}, names: {}, optionNames: {} };
       state.hasOptions = r.optionProducts > 0;
       renderSlots(r.files, r);
-      if (r.brand) { document.getElementById('app-error').hidden = true; await analyse(); }
-      else { $('setup-section').hidden = true; $('preview-section').hidden = true; $('create-section').hidden = true; $('live-section').hidden = true; }
-    } catch (err) { showError(err.message); } finally { $('drop').classList.remove('busy'); }
+      const kinds = fresh.map(f => { const x = r.files.find(y => y.name === f.name); return `${f.name} → ${x ? x.label : 'added'}`; });
+      if (r.brand) {
+        document.getElementById('app-error').hidden = true;
+        setStatus('busy', `Files read. Working out the sizes, prices and variants for ${r.products} products…`);
+        await analyse();
+        setStatus('ok', `✓ ${kinds.length ? kinds.join('; ') + '. ' : ''}${r.brand.vendor}: ${r.products} products ready. ${r.missing.length ? 'Still needed: ' + r.missing.join('; ') + '.' : 'All files added.'}`);
+      } else {
+        $('setup-section').hidden = true; $('preview-section').hidden = true; $('create-section').hidden = true; $('live-section').hidden = true;
+        setStatus('ok', `✓ ${kinds.join('; ') || 'Files added'}. Next: ${r.missing.join('; ') || 'add the remaining files'}.`);
+      }
+    } catch (err) { renderSlots([]); setStatus('bad', `Upload failed: ${err.message}`); showError(err.message); } finally { $('drop').classList.remove('busy'); }
   }
 
   function renderSlots(files, r) {

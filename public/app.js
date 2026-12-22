@@ -11,7 +11,7 @@ async function api(path, options = {}, retried = false) {
   });
   if (!retried && res.headers.get('X-Shopify-Retry-Invalid-Session-Request')) return api(path, options, true); // token was stale: ask for a new one, once
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) throw new Error(data.error || (res.status >= 502 && res.status <= 504 ? `The server did not answer (${res.status}). It may be restarting or busy: wait a minute and try again.` : `Request failed (${res.status})`));
   return data;
 }
 

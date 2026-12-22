@@ -43,7 +43,8 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 60 
 
 const SESSION_MS = 2 * 60 * 60 * 1000;
 const sessions = new Map();
-function sweep() { const now = Date.now(); for (const [k, s] of sessions) if (now - s.touched > SESSION_MS) sessions.delete(k); while (sessions.size > 5) sessions.delete(sessions.keys().next().value); }
+// Memory is tight on a small Render instance: keep at most the current import and the one before it
+function sweep() { const now = Date.now(); for (const [k, s] of sessions) if (now - s.touched > SESSION_MS) sessions.delete(k); while (sessions.size > 1) sessions.delete(sessions.keys().next().value); }
 function getSession(id) {
   const s = sessions.get(String(id || ''));
   if (!s) { const e = new Error('This import has expired. Upload the files again.'); e.status = 404; throw e; }
@@ -71,11 +72,17 @@ router.post('/upload', upload.array('files', 12), (req, res, next) => {
       if (kind === 'ranges-export') s.rangesParsed = parsed;
     }
     s.optionsMap = mergeOptions(s.optionsParts.map(readOptionsFile));
+    s.optionsParts = [];
     if (s.exportParsed) {
       s.exportData = readExport(s.exportParsed, s.optionsMap);
+      s.exportParsed = { headers: s.exportParsed.headers, name: s.exportParsed.name, rows: [] };   // the rows are no longer needed: free the memory
       const vendor = s.exportData.products[0]?.vendor || '';
       const idMatch = /-(\d+)-\d+\.csv$/i.exec(s.exportParsed.name);
       s.brand = { id: idMatch ? idMatch[1] : null, vendor, key: slug(vendor) };
+    }
+    if (s.rangesParsed && s.brand) {   // the ranges file covers every CFS brand: keep only this brand's rows
+      const mine = s.rangesParsed.rows.filter(r => (s.brand.id && String(r.iBrandId) === String(s.brand.id)) || r['Brand Name'] === s.brand.vendor);
+      s.rangesParsed = { headers: s.rangesParsed.headers, rows: mine, total: s.rangesParsed.rows.length };
     }
     sessions.set(id, s);
     res.json({ sessionId: id, files, brand: s.brand, products: s.exportData?.products.length || 0,

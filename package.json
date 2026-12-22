@@ -4,7 +4,7 @@
   "description": "CFS to The Bed Smith import tool: embedded Shopify app (Apps > Bed Smith Import)",
   "main": "server.js",
   "scripts": {
-    "start": "node --max-old-space-size=2048 server.js",
+    "start": "node --max-old-space-size=300 server.js",
     "dev": "node --watch server.js",
     "test": "node --test test/session.test.js test/server.test.js test/undoLog.test.js test/tokens.test.js test/acceptance.test.js test/api.test.js test/create.test.js test/update.test.js"
   },

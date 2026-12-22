@@ -36,3 +36,11 @@ code { background: #f1f1f1; padding: 0 4px; border-radius: 4px; font-size: 12px;
 .sizebox.on { border-color: #005bd3; background: #eef4ff; }
 .q.done { background: #f4fbf6; border-color: #8bd3a3; }
 .q h4 { margin: 0 0 4px; }
+
+.status { margin-top: 12px; padding: 10px 14px; border-radius: 8px; display: flex; align-items: center; gap: 10px; font-size: 14px; background: #eef4ff; border: 1px solid #b7cdf5; }
+.status.ok { background: #f4fbf6; border-color: #8bd3a3; }
+.status.bad { background: #fff1f0; border-color: #f0a9a3; }
+.spin { width: 16px; height: 16px; border: 2px solid #b7cdf5; border-top-color: #005bd3; border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.file.pending { color: #005bd3; }
+.slot.busy { border-color: #b7cdf5; background: #f6f9ff; }
