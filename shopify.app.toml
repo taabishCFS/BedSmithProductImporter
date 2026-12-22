@@ -1,0 +1,20 @@
+# Bed Smith Import: embedded app, custom distribution for The Bed Smith only.
+# client_id and application_url are filled in after the app is created in the Partner Dashboard.
+name = "Bed Smith Import"
+client_id = "REPLACE_WITH_CLIENT_ID"
+application_url = "https://bedsmith-import.onrender.com"
+embedded = true
+
+[access_scopes]
+scopes = "read_products,write_products,read_files,write_files,read_publications,write_publications,write_online_store_navigation,read_locations,read_metaobjects,write_metaobjects,read_metaobject_definitions,write_metaobject_definitions"
+
+[auth]
+redirect_urls = [
+  "https://bedsmith-import.onrender.com/auth/callback"
+]
+
+[webhooks]
+api_version = "2026-07"
+
+[build]
+automatically_update_urls_on_dev = true
