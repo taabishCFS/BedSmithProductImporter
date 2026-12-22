@@ -31,6 +31,9 @@ const { executePlan } = require('../lib/create/execute');
 const lifecycle = require('../lib/create/lifecycle');
 const undo = require('../lib/create/undo');
 const jobs = require('../lib/create/jobs');
+const { readBrandProducts } = require('../lib/update/read');
+const { diffBrand } = require('../lib/update/diff');
+const { applyUpdate } = require('../lib/update/apply');
 const axios = require('axios');
 const { suggestFamilies } = require('../lib/create/names');
 const { suggestColour } = require('../lib/create/colour');
@@ -358,6 +361,48 @@ router.put('/fabrics', express.json({ limit: '1mb' }), async (req, res, next) =>
     s.profile = saved;
     s.plan = null;   // the dry run is out of date
     res.json({ saved: Object.keys(saved.fabrics || {}).length });
+  } catch (err) { next(err); }
+});
+
+// ═════════════ v4: update an existing brand ═════════════
+// Compare fresh CFS files with the store. Reads only; /update/apply writes what was ticked.
+router.post('/update/preview', express.json({ limit: '1mb' }), (req, res, next) => {
+  try {
+    const s = getSession(req.body.sessionId);
+    need(s);
+    const job = jobs.start('update-preview', async j => {
+      const client = await getClient();
+      const { plan, state, ranges } = await buildFor(s, client, 'all', [], t => j.step(t));
+      j.step('Reading the brand\'s products from the store');
+      const existing = await readBrandProducts(client, s.brand.vendor, n => j.step(`Read ${n} products from the store`));
+      const diff = diffBrand({ brand: s.brand, brandHandle: plan.brandHandle, result: s.result, fields: s.fields, existing, plan, rangeTitles: (ranges?.ranges || []).map(r => r.title) });
+      s.update = { plan, state, diff, existing, at: Date.now() };
+      return { inStore: existing.length, inCfs: s.result.products.length, unchanged: diff.unchanged, counts: diff.counts, problems: plan.problems,
+        changes: diff.changes.map(({ id, kind, handle, title, label, before, after, note, default: d, disabled }) => ({ id, kind, handle, title, label, before, after, note, default: d, disabled: !!disabled })) };
+    });
+    res.json({ jobId: job.id });
+  } catch (err) { next(err); }
+});
+
+router.post('/update/apply', express.json({ limit: '2mb' }), (req, res, next) => {
+  try {
+    const s = getSession(req.body.sessionId);
+    if (!req.body.confirm) { const e = new Error('Confirm first'); e.status = 400; throw e; }
+    if (!s.update || Date.now() - s.update.at > FRESH_MS) { const e = new Error('Compare with the store first (the comparison expires after an hour)'); e.status = 409; throw e; }
+    const selected = new Set((req.body.ids || []).map(String));
+    if (!selected.size) { const e = new Error('Nothing is ticked'); e.status = 400; throw e; }
+    const u = s.update;
+    const job = jobs.start('update', async j => {
+      if (u.plan.blocked) throw new Error(`Stopped: ${u.plan.problems.filter(x => x.level === 'stop').map(x => x.text).join(' | ')}`);
+      const run = undoLog.startRun('update-brand', `${s.brand.vendor}: update ${selected.size} changes`, s.brand.key);
+      j.runId = run.id;
+      const out = await applyUpdate({ plan: u.plan, diff: u.diff, selected, getClient, run, state: u.state,
+        ctx: { onStep: t => j.step(t), onProgress: p => j.progress(p), shouldStop: () => j.stopRequested, existingTags: new Map(u.existing.map(e => [e.id, e.tags])) } });
+      undoLog.save(run);
+      s.update = null;
+      return { runId: run.id, applied: out.applied, created: out.created?.created || null, failed: out.failed, stopped: out.stopped };
+    });
+    res.json({ jobId: job.id });
   } catch (err) { next(err); }
 });
 

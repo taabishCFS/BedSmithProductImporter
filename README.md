@@ -7,6 +7,7 @@ Plans: `new-brand-import-plan.md` (how products are imported, wins on any differ
 - v1 skeleton: embedded login (ID token + expiring token exchange), App Bridge menu, Polaris pages, Shopify request helper, run log.
 - v2 reading and preview (nothing is written to the store): upload CFS files (recognised by their columns), brand setup with size questions and store names (saved per brand in a shop metafield), preview with warnings, collections count check, plan CSV.
 - v3 creating: dry run (reads the store and the CFS page, writes nothing), then create (fabrics + sample variants + Fabric range, draft products, unpublished collections), then "Make drafts active" and "Publish collections" buttons, all with a run log and Undo (Runs page). A live run is only allowed after a dry run with the same scope.
+- v4 update an existing brand (Update brand page): compares fresh CFS files with the store and lists new products, prices, new variants, SKUs, titles/descriptions/SEO, tags, details, new fabrics and collections, and products CFS dropped. You tick what to apply. Handles never change; dropped products only become drafts; removed variants and changed option names are reported, not applied. Every run is undoable.
 - Fabrics (swatch/colour editing), Collections and Review pages are placeholders. Fabric colour and colour group are left empty for now.
 
 ## How a brand is read (lib/cfs)

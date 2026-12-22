@@ -8,7 +8,7 @@
     return el;
   }
   const clear = el => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
-  const KIND = { 'import-brand': 'Create', 'activate-drafts': 'Activate', 'publish-collections': 'Publish' };
+  const KIND = { 'import-brand': 'Create', 'activate-drafts': 'Activate', 'publish-collections': 'Publish', 'update-brand': 'Update' };
 
   async function load() {
     const { runs } = await api('/api/import/runs');
