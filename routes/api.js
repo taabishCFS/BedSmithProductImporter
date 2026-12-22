@@ -28,4 +28,6 @@ router.get('/me', async (req, res, next) => {
   }
 });
 
+router.use('/import', require('./import'));
+
 module.exports = router;

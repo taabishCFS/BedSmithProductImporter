@@ -1,0 +1,342 @@
+/**
+ * Import brand (v2: reading and preview, nothing is written to the store)   mounted at /api/import
+ *
+ *   POST /upload   (multipart "files")  recognise each file by its columns, read the brand
+ *   POST /analyse  { sessionId, profile? }  read the files with the team's setup -> counts, questions, preview rows
+ *   GET  /product  ?sessionId&handle     one product: every variant, every field
+ *   GET  /plan.csv ?sessionId            the plan, one row per variant
+ *   PUT  /setup    { sessionId, profile } save the approved setup for this brand (shop metafield)
+ *
+ * The uploaded files are kept in memory only (Render wipes the disk). One saved setup per brand.
+ */
+const express = require('express');
+const crypto = require('crypto');
+const multer = require('multer');
+
+const { readCsv } = require('../lib/cfs/csv');
+const { recogniseFile, LABEL } = require('../lib/cfs/recognise');
+const { readExport } = require('../lib/cfs/exportReader');
+const { readOptionsFile, mergeOptions } = require('../lib/cfs/optionsFile');
+const { analyse } = require('../lib/cfs/engine');
+const { buildFields, slug } = require('../lib/cfs/fields');
+const { brandRanges, rangeCheck } = require('../lib/cfs/ranges');
+const brandSetup = require('../lib/cfs/brandSetup');
+const session = require('../lib/session');
+const undoLog = require('../utils/undoLog');
+const { readStoreState } = require('../lib/create/store');
+const { buildPlan } = require('../lib/create/plan');
+const { fetchSwatches } = require('../lib/create/swatches');
+const { checkPhotos } = require('../lib/create/photos');
+const { executePlan } = require('../lib/create/execute');
+const lifecycle = require('../lib/create/lifecycle');
+const undo = require('../lib/create/undo');
+const jobs = require('../lib/create/jobs');
+
+const router = express.Router();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 60 * 1024 * 1024, files: 12 } });
+
+const SESSION_MS = 2 * 60 * 60 * 1000;
+const sessions = new Map();
+function sweep() { const now = Date.now(); for (const [k, s] of sessions) if (now - s.touched > SESSION_MS) sessions.delete(k); while (sessions.size > 5) sessions.delete(sessions.keys().next().value); }
+function getSession(id) {
+  const s = sessions.get(String(id || ''));
+  if (!s) { const e = new Error('This import has expired. Upload the files again.'); e.status = 404; throw e; }
+  s.touched = Date.now();
+  return s;
+}
+
+const money = n => (Math.round(n * 100) / 100).toFixed(2);
+
+// ── upload ──
+router.post('/upload', upload.array('files', 12), (req, res, next) => {
+  try {
+    sweep();
+    if (!req.files?.length) { const e = new Error('No files were sent'); e.status = 400; throw e; }
+    const id = crypto.randomBytes(8).toString('hex');
+    const files = [];
+    const s = { id, touched: Date.now(), files, profile: {}, exportParsed: null, optionsParts: [], rangesParsed: null, brand: null };
+    for (const f of req.files) {
+      let parsed;
+      try { parsed = readCsv(f.buffer); } catch (err) { files.push({ name: f.originalname, kind: 'unknown', label: `Could not be read as a CSV (${err.message})`, rows: 0 }); continue; }
+      const kind = recogniseFile(parsed.headers);
+      files.push({ name: f.originalname, kind, label: LABEL[kind], rows: parsed.rows.length });
+      if (kind === 'shopify-export') { if (!s.exportParsed) s.exportParsed = { ...parsed, name: f.originalname }; else files[files.length - 1].label += ' (a second export was ignored)'; }
+      if (kind === 'options') s.optionsParts.push(parsed);
+      if (kind === 'ranges-export') s.rangesParsed = parsed;
+    }
+    s.optionsMap = mergeOptions(s.optionsParts.map(readOptionsFile));
+    if (s.exportParsed) {
+      s.exportData = readExport(s.exportParsed, s.optionsMap);
+      const vendor = s.exportData.products[0]?.vendor || '';
+      const idMatch = /-(\d+)-\d+\.csv$/i.exec(s.exportParsed.name);
+      s.brand = { id: idMatch ? idMatch[1] : null, vendor, key: slug(vendor) };
+    }
+    sessions.set(id, s);
+    res.json({ sessionId: id, files, brand: s.brand, products: s.exportData?.products.length || 0,
+      optionProducts: s.optionsMap.size, hasRanges: !!s.rangesParsed,
+      missing: [!s.exportParsed && 'The brand\'s Shopify export is needed', !s.rangesParsed && 'The ranges export is needed for collections'].filter(Boolean) });
+  } catch (err) { next(err); }
+});
+
+// ── analyse ──
+function rangesFor(s) {
+  if (!s.rangesParsed) return null;
+  const brand = s.brand || {};
+  const br = brandRanges(s.rangesParsed, { brandId: brand.id, vendor: brand.vendor });
+  const prods = s.result.products.map(p => ({ handle: p.handle, range: s.fields.get(p.handle).range, tags: s.fields.get(p.handle).tags }));
+  return { ...rangeCheck(br, prods), skipped: br.skipped };
+}
+
+function summarise(s) {
+  const r = s.result;
+  const rows = r.products.map(p => {
+    const f = s.fields.get(p.handle);
+    const prices = p.variants.map(v => Number(v.price));
+    return {
+      handle: p.handle, title: f.title, type: f.type, range: f.range, status: p.status,
+      options: p.options.map(o => `${o.name} (${o.values.length})`).join(' × '),
+      variants: p.variants.length, priceMin: prices.length ? money(Math.min(...prices)) : '', priceMax: prices.length ? money(Math.max(...prices)) : '',
+      photos: f.images.length, fabrics: p.fabrics.length, warnings: [...p.warnings, ...f.warnings],
+    };
+  });
+  // The setup screen: every choice and option name the team can change
+  const choices = new Map();
+  const optionNames = new Map();
+  for (const p of r.products) {
+    for (const g of p.groups) for (const c of g.choices) {
+      if (!choices.has(c.cfs)) choices.set(c.cfs, { cfs: c.cfs, store: c.store, known: c.known, note: c.note || '', products: 0 });
+      choices.get(c.cfs).products++;
+    }
+    for (const o of p.optionNames || []) {
+      if (!optionNames.has(o.key)) optionNames.set(o.key, { key: o.key, name: o.name, choices: o.choices.slice(0, 4), products: 0 });
+      optionNames.get(o.key).products++;
+    }
+  }
+  const brand = s.brand || {};
+  const ranges = rangesFor(s);
+  return {
+    brand, stats: r.stats, questions: r.questions.map(q => ({ ...q, products: q.products.length, sample: q.products.slice(0, 3) })),
+    freeByRule: r.freeByRule, setup: { choices: [...choices.values()], optionNames: [...optionNames.values()] },
+    profile: s.profile, rows, ranges,
+    fabrics: [...new Set(r.products.flatMap(p => p.fabrics))].length,
+    covered: r.products.filter(p => p.coveredByOptionsFile).length,
+  };
+}
+
+router.post('/analyse', express.json({ limit: '2mb' }), async (req, res, next) => {
+  try {
+    const s = getSession(req.body.sessionId);
+    if (!s.exportData) { const e = new Error('Upload the brand\'s Shopify export first'); e.status = 400; throw e; }
+    if (req.body.profile) s.profile = brandSetup.cleanProfile(req.body.profile);
+    else if (!s.profileLoaded && s.brand?.key) {
+      s.profileLoaded = true;
+      try { const saved = await brandSetup.load(req.shopify, s.brand.key); if (saved) s.profile = saved; s.savedSetup = !!saved; } catch (_) { /* not saved yet, or Shopify busy: carry on with an empty setup */ }
+    }
+    s.result = analyse({ exportData: s.exportData, optionsMap: s.optionsMap, profile: s.profile });
+    s.fields = new Map(s.result.products.map(p => [p.handle, buildFields(p.src, p, s.exportParsed.headers)]));
+    res.json({ ...summarise(s), savedSetup: !!s.savedSetup });
+  } catch (err) { next(err); }
+});
+
+router.get('/product', (req, res, next) => {
+  try {
+    const s = getSession(req.query.sessionId);
+    const p = s.result?.products.find(x => x.handle === req.query.handle);
+    if (!p) { const e = new Error('Product not found'); e.status = 404; throw e; }
+    const f = s.fields.get(p.handle);
+    res.json({ handle: p.handle, status: p.status, options: p.options, variants: p.variants, fabrics: p.fabrics, groups: p.groups,
+      warnings: [...p.warnings, ...f.warnings], fields: { ...f, body: undefined, bodyLength: f.body.length } });
+  } catch (err) { next(err); }
+});
+
+const csvCell = v => { const t = String(v ?? ''); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+router.get('/plan.csv', (req, res, next) => {
+  try {
+    const s = getSession(req.query.sessionId);
+    if (!s.result) { const e = new Error('Analyse the files first'); e.status = 400; throw e; }
+    const lines = [['Handle', 'Title', 'Type', 'Range', 'Status', 'Option1 Name', 'Option1 Value', 'Option2 Name', 'Option2 Value', 'Option3 Name', 'Option3 Value', 'Variant SKU', 'Variant Price', 'Warnings']];
+    for (const p of s.result.products) {
+      const f = s.fields.get(p.handle);
+      const w = [...p.warnings, ...f.warnings].join(' | ');
+      if (!p.variants.length) lines.push([p.handle, f.title, f.type, f.range, p.status, '', '', '', '', '', '', '', '', w]);
+      p.variants.forEach((v, i) => {
+        const o = Object.entries(v.options);
+        const cells = [0, 1, 2].flatMap(n => (o[n] ? [o[n][0], o[n][1]] : ['', '']));
+        lines.push([p.handle, i ? '' : f.title, f.type, f.range, p.status, ...cells, v.sku, v.price, i ? '' : w]);
+      });
+    }
+    res.type('text/csv').set('Content-Disposition', `attachment; filename="${s.brand?.key || 'brand'}-import-plan.csv"`).send(lines.map(l => l.map(csvCell).join(',')).join('\n'));
+  } catch (err) { next(err); }
+});
+
+router.put('/setup', express.json({ limit: '2mb' }), async (req, res, next) => {
+  try {
+    const s = getSession(req.body.sessionId);
+    if (!s.brand?.key) { const e = new Error('The brand is not known yet'); e.status = 400; throw e; }
+    const saved = await brandSetup.save(req.shopify, s.brand.key, req.body.profile || s.profile);
+    s.profile = saved;
+    res.json({ saved: true, brand: s.brand.key });
+  } catch (err) {
+    if (err.response) { err.message = `Saving the setup failed (HTTP ${err.response.status}): ${JSON.stringify(err.response.data).slice(0, 200)}`; err.status = 502; }
+    next(err);
+  }
+});
+
+
+// ═════════════ v3: dry run, create, activate, publish, undo ═════════════
+const getClient = async () => session.clientFor(await session.accessTokenForJob());
+const need = s => { if (!s.result) { const e = new Error('Read the files and answer the size questions first'); e.status = 400; throw e; } };
+const FRESH_MS = 60 * 60 * 1000;
+
+async function buildFor(s, client, scope, exclude, progress) {
+  need(s);
+  const brand = s.brand;
+  const names = [...new Set(s.result.products.filter(p => p.status === 'ready').flatMap(p => p.fabrics))];
+  // swatches: one CFS product page per brand, cached
+  if (names.length && !s.swatch) {
+    progress && progress('Reading swatch photos from the CFS product page');
+    // CFS pages differ by product type and its search is fuzzy: try several products (divans first) until one gives the swatches
+    const candidates = s.result.products.filter(p => p.fabrics.length).sort((a, b) => b.options.length - a.options.length).slice(0, 8);
+    let lastError = 'no product with fabrics';
+    for (const cand of candidates) {
+      try { s.swatch = await fetchSwatches({ title: s.fields.get(cand.handle).title, brandHandle: slug(brand.vendor), fabricNames: names }); break; }
+      catch (err) { lastError = err.message; }
+    }
+    if (!s.swatch) s.swatch = { swatches: new Map(), missing: names, error: lastError };
+  }
+  // photos: check the links of the products that will be made
+  s.photoStatus = s.photoStatus || new Map();
+  const urls = s.result.products.filter(p => p.status === 'ready').flatMap(p => s.fields.get(p.handle).images);
+  progress && progress(`Checking ${new Set(urls).size} photo links`);
+  await checkPhotos(urls, { known: s.photoStatus });
+  progress && progress('Reading what is already in the store');
+  const ranges = rangesFor(s);
+  const state = await readStoreState(client, { vendor: brand.vendor, collectionHandles: (ranges?.ranges || []).map(r => r.handle), rangeHandle: slug(brand.vendor) });
+  const plan = buildPlan({ brand, result: s.result, fields: s.fields, ranges, state, swatches: s.swatch?.swatches, photoStatus: s.photoStatus, scope, exclude });
+  if (s.swatch?.error) plan.problems.push({ level: 'warning', text: `Swatch photos: ${s.swatch.error}` });
+  else if (s.swatch?.missing?.length) plan.problems.push({ level: 'warning', text: `${s.swatch.missing.length} fabric names were not found on the CFS page: ${s.swatch.missing.slice(0, 4).join(', ')}${s.swatch.missing.length > 4 ? '…' : ''}` });
+  return { plan, state, ranges };
+}
+
+function planSummary(plan, state) {
+  return { scope: plan.scope, blocked: plan.blocked, problems: plan.problems, counts: plan.counts, generatedAt: plan.generatedAt,
+    fabrics: plan.fabrics.map(f => ({ name: f.name, handle: f.handle, family: f.family, sku: f.sku, action: f.action, swatch: !!f.swatchUrl, reason: f.reason })),
+    fabricRange: plan.fabricRange, collections: plan.collections.map(c => ({ title: c.title, handle: c.handle, action: c.action, products: c.products })),
+    products: plan.products.map(p => ({ handle: p.handle, title: p.title, type: p.type, range: p.range, variants: p.variants, photos: p.photos, badPhotos: p.badPhotos, action: p.action, reason: p.reason || '' })),
+    sample: state.sample ? { variants: state.sample.count } : null };
+}
+
+// Dry run: reads the store and the CFS page, writes nothing. Runs in the background; poll /job.
+router.post('/dryrun', express.json({ limit: '1mb' }), (req, res, next) => {
+  try {
+    const s = getSession(req.body.sessionId);
+    need(s);
+    const scope = req.body.scope === 'one-each' ? 'one-each' : 'all';
+    const exclude = Array.isArray(req.body.exclude) ? req.body.exclude.map(String) : [];
+    const job = jobs.start('dry-run', async j => {
+      const { plan, state } = await buildFor(s, await getClient(), scope, exclude, t => j.step(t));
+      s.plan = { plan, state, scope, exclude, at: Date.now() };
+      return planSummary(plan, state);
+    });
+    res.json({ jobId: job.id });
+  } catch (err) { next(err); }
+});
+
+// Live run: only after a fresh dry run with the same choices. Creates drafts and unpublished collections.
+router.post('/run', express.json({ limit: '1mb' }), (req, res, next) => {
+  try {
+    const s = getSession(req.body.sessionId);
+    need(s);
+    const scope = req.body.scope === 'one-each' ? 'one-each' : 'all';
+    if (!req.body.confirm) { const e = new Error('Confirm the run first'); e.status = 400; throw e; }
+    if (!s.plan || s.plan.scope !== scope || Date.now() - s.plan.at > FRESH_MS) { const e = new Error('Do a dry run first (it expires after an hour or when the scope changes)'); e.status = 409; throw e; }
+    const exclude = s.plan.exclude;
+    const job = jobs.start('create', async j => {
+      // read the store again: the plan is built from what exists right now, not from the dry run
+      const { plan, state } = await buildFor(s, await getClient(), scope, exclude, t => j.step(t));
+      if (plan.blocked) throw new Error(`Stopped: ${plan.problems.filter(x => x.level === 'stop').map(x => x.text).join(' | ')}`);
+      const run = undoLog.startRun('import-brand', `${s.brand.vendor}: ${scope === 'one-each' ? 'test of one of each type' : 'all products'}`, s.brand.key);
+      j.runId = run.id;
+      const out = await executePlan(plan, { getClient, run, state, onStep: t => j.step(t), onProgress: p => j.progress(p), shouldStop: () => j.stopRequested });
+      undoLog.save(run);
+      s.plan = null;
+      return { runId: run.id, ...out };
+    });
+    res.json({ jobId: job.id });
+  } catch (err) { next(err); }
+});
+
+// What "Activate" and "Publish" would touch: drafts and unpublished collections of this brand
+router.get('/lifecycle', async (req, res, next) => {
+  try {
+    const s = getSession(req.query.sessionId);
+    const client = req.shopify;
+    const ranges = s.rangesParsed ? brandRanges(s.rangesParsed, { brandId: s.brand.id, vendor: s.brand.vendor }).active : [];
+    const state = await readStoreState(client, { vendor: s.brand.vendor, collectionHandles: [], rangeHandle: slug(s.brand.vendor) });
+    const drafts = await lifecycle.listDrafts(client, s.brand.vendor);
+    const unpublished = state.onlineStorePublicationId ? await lifecycle.listUnpublishedCollections(client, ranges.map(r => r.handle), state.onlineStorePublicationId) : [];
+    res.json({ drafts: drafts.map(d => ({ id: d.id, title: d.title })), collections: unpublished.map(c => ({ title: c.title, handle: c.handle })), canPublish: !!state.onlineStorePublicationId });
+  } catch (err) { next(err); }
+});
+
+router.post('/activate', express.json({ limit: '1mb' }), (req, res, next) => {
+  try {
+    const s = getSession(req.body.sessionId);
+    if (!req.body.confirm) { const e = new Error('Confirm first'); e.status = 400; throw e; }
+    const job = jobs.start('activate', async j => {
+      const client = await getClient();
+      const state = await readStoreState(client, { vendor: s.brand.vendor, collectionHandles: [], rangeHandle: slug(s.brand.vendor) });
+      let drafts = await lifecycle.listDrafts(client, s.brand.vendor);
+      if (Array.isArray(req.body.handles)) { const only = new Set(req.body.handles); drafts = drafts.filter(d => only.has(d.handle)); }
+      const run = undoLog.startRun('activate-drafts', `${s.brand.vendor}: activate ${drafts.length} drafts`, s.brand.key);
+      j.runId = run.id;
+      const out = await lifecycle.activateDrafts({ getClient, vendor: s.brand.vendor, publicationId: state.onlineStorePublicationId, products: drafts, run, onStep: t => j.step(t) });
+      undoLog.save(run);
+      return { runId: run.id, ...out, total: drafts.length };
+    });
+    res.json({ jobId: job.id });
+  } catch (err) { next(err); }
+});
+
+router.post('/publish-collections', express.json({ limit: '1mb' }), (req, res, next) => {
+  try {
+    const s = getSession(req.body.sessionId);
+    if (!req.body.confirm) { const e = new Error('Confirm first'); e.status = 400; throw e; }
+    const job = jobs.start('publish-collections', async j => {
+      const client = await getClient();
+      const state = await readStoreState(client, { vendor: s.brand.vendor, collectionHandles: [], rangeHandle: slug(s.brand.vendor) });
+      if (!state.onlineStorePublicationId) throw new Error('The Online Store sales channel was not found');
+      const ranges = s.rangesParsed ? brandRanges(s.rangesParsed, { brandId: s.brand.id, vendor: s.brand.vendor }).active : [];
+      const cols = await lifecycle.listUnpublishedCollections(client, ranges.map(r => r.handle), state.onlineStorePublicationId);
+      const run = undoLog.startRun('publish-collections', `${s.brand.vendor}: publish ${cols.length} collections`, s.brand.key);
+      j.runId = run.id;
+      const out = await lifecycle.publishCollections({ getClient, collections: cols, publicationId: state.onlineStorePublicationId, run, onStep: t => j.step(t) });
+      undoLog.save(run);
+      return { runId: run.id, ...out, total: cols.length };
+    });
+    res.json({ jobId: job.id });
+  } catch (err) { next(err); }
+});
+
+router.get('/job', (req, res) => {
+  const j = jobs.get(req.query.jobId);
+  if (!j) return res.status(404).json({ error: 'Unknown job (the server may have restarted: check the run log on the Runs page)' });
+  res.json(jobs.view(j));
+});
+router.post('/stop', express.json(), (req, res) => { const j = jobs.get(req.body.jobId); if (j) j.stopRequested = true; res.json({ stopping: !!j }); });
+
+// Runs page: list, preview an undo, undo
+router.get('/runs', (req, res) => res.json({ runs: undoLog.list() }));
+router.get('/run-file', (req, res) => { const r = undoLog.load(req.query.runId); if (!r) return res.status(404).json({ error: 'Run not found' }); res.set('Content-Disposition', `attachment; filename="${r.id}.json"`).json(r); });
+router.get('/undo-preview', (req, res) => { const r = undoLog.load(req.query.runId); if (!r) return res.status(404).json({ error: 'Run not found' }); res.json(undo.preview(r)); });
+router.post('/undo', express.json(), (req, res, next) => {
+  try {
+    const r = undoLog.load(req.body.runId);
+    if (!r) { const e = new Error('Run not found'); e.status = 404; throw e; }
+    if (!req.body.confirm) { const e = new Error('Confirm first'); e.status = 400; throw e; }
+    const job = jobs.start('undo', async j => ({ runId: r.id, ...(await undo.undoRun(r, { getClient, onStep: t => j.step(t) })) }));
+    res.json({ jobId: job.id });
+  } catch (err) { next(err); }
+});
+
+module.exports = router;

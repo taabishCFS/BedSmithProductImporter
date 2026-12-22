@@ -4,8 +4,13 @@ Embedded Shopify app (Apps > Bed Smith Import) that imports CFS brands into theb
 Plans: `new-brand-import-plan.md` (how products are imported, wins on any difference) and `cfs-to-bedsmith-sync-app-plan.md` (the app itself).
 
 ## Status
-v1 skeleton: embedded login (ID token + token exchange), App Bridge menu, Polaris pages, Shopify request helper, run log.
-The Import, Fabrics, Collections, Review and Runs pages are placeholders until v2 and v3.
+- v1 skeleton: embedded login (ID token + expiring token exchange), App Bridge menu, Polaris pages, Shopify request helper, run log.
+- v2 reading and preview (nothing is written to the store): upload CFS files (recognised by their columns), brand setup with size questions and store names (saved per brand in a shop metafield), preview with warnings, collections count check, plan CSV.
+- v3 creating: dry run (reads the store and the CFS page, writes nothing), then create (fabrics + sample variants + Fabric range, draft products, unpublished collections), then "Make drafts active" and "Publish collections" buttons, all with a run log and Undo (Runs page). A live run is only allowed after a dry run with the same scope.
+- Fabrics (swatch/colour editing), Collections and Review pages are placeholders. Fabric colour and colour group are left empty for now.
+
+## How a brand is read (lib/cfs)
+`csv` (UTF-8 / Windows-1252) > `recognise` > `exportReader` + `optionsFile` > `engine` (groups, size matching, variants, SKUs) > `fields` (type, tags, details) > `ranges` (collections check). No brand's choices, sizes or prices are in the code.
 
 ## One-time setup (needs the store owner)
 1. Partner Dashboard > Apps > Create app > "Bed Smith Import". Distribution: **Custom**, for thebedsmith.uk only.

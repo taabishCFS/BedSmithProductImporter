@@ -1,0 +1,300 @@
+/* Import brand page (v2): upload, brand setup, preview. Nothing here writes to the store. */
+(function () {
+  const $ = id => document.getElementById(id);
+  const state = { sessionId: null, profile: { answers: {}, names: {}, optionNames: {} }, data: null };
+
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === 'class') el.className = v; else if (k === 'on') for (const [e, f] of Object.entries(v)) el.addEventListener(e, f); else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v);
+    }
+    for (const k of kids.flat()) if (k != null && k !== false) el.append(k.nodeType ? k : document.createTextNode(String(k)));
+    return el;
+  }
+  const clear = el => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
+  const busy = (btn, on) => { if (on) btn.setAttribute('loading', ''); else btn.removeAttribute('loading'); btn.disabled = on; };
+
+  // ── 1. upload ──
+  async function readFiles() {
+    const input = $('files');
+    if (!input.files.length) return showError('Choose the CFS files first.');
+    const fd = new FormData();
+    for (const f of input.files) fd.append('files', f);
+    busy($('btn-read'), true);
+    try {
+      const r = await api('/api/import/upload', { method: 'POST', body: fd });
+      state.sessionId = r.sessionId;
+      state.profile = { answers: {}, names: {}, optionNames: {} };
+      const out = clear($('upload-result'));
+      out.append(h('table', { class: 'grid' },
+        h('tr', {}, h('th', {}, 'File'), h('th', {}, 'What it is'), h('th', {}, 'Rows')),
+        ...r.files.map(f => h('tr', {}, h('td', {}, f.name), h('td', {}, h('span', { class: `tag ${f.kind === 'unknown' ? 'bad' : f.kind === 'not-needed' ? '' : 'ok'}` }, f.label)), h('td', {}, f.rows)))));
+      if (r.brand) out.append(h('p', { class: 'muted' }, `Brand: ${r.brand.vendor}${r.brand.id ? ` (CFS ${r.brand.id})` : ''}. ${r.products} products${r.optionProducts ? `, ${r.optionProducts} covered by an options file` : ''}.`));
+      for (const m of r.missing) out.append(h('p', { class: 'muted' }, `Missing: ${m}.`));
+      if (r.brand) { document.getElementById('app-error').hidden = true; await analyse(); }
+    } catch (err) { showError(err.message); } finally { busy($('btn-read'), false); }
+  }
+
+  // ── 2 + 3. analyse ──
+  async function analyse(sendProfile) {
+    const r = await api('/api/import/analyse', { method: 'POST', body: JSON.stringify({ sessionId: state.sessionId, ...(sendProfile ? { profile: state.profile } : {}) }) });
+    state.data = r;
+    state.profile = { answers: {}, names: {}, optionNames: {}, comboNames: {}, ...r.profile };
+    render();
+  }
+
+  function render() {
+    const d = state.data;
+    $('setup-section').hidden = false;
+    $('preview-section').hidden = false;
+    $('setup-summary').textContent = `${d.brand.vendor}: ${d.stats.products} products, ${d.stats.variants} variants${d.savedSetup ? '. A saved setup for this brand was loaded.' : '. No saved setup for this brand yet.'}`;
+    $('create-section').hidden = false;
+    $('live-section').hidden = false;
+    renderQuestions(d);
+    renderNames(d);
+    renderPreview(d);
+  }
+
+  function renderQuestions(d) {
+    const box = clear($('questions'));
+    if (!d.questions.length) { box.append(h('p', { class: 'muted' }, 'No size questions: every add-on price could be matched to a size.')); return; }
+    box.append(h('p', {}, h('b', {}, `${d.questions.length} size question${d.questions.length > 1 ? 's' : ''}`), ' (the files do not say which sizes these prices belong to; nothing is guessed).'));
+    for (const q of d.questions) {
+      const boxes = q.sizes.map(s => h('label', {}, h('input', { type: 'checkbox', 'data-size': s }), ' ', s));
+      const status = h('span', { class: 'muted' });
+      const apply = h('s-button', { on: { click: () => {
+        const ticked = boxes.map(l => l.querySelector('input')).filter(i => i.checked).map(i => i.dataset.size);
+        if (!(ticked.length === q.n || (q.n === 1 && ticked.length >= 1))) { status.textContent = q.n === 1 ? 'Tick at least one size.' : `Tick exactly ${q.n} sizes (there are ${q.n} prices).`; return; }
+        state.profile.answers[q.key] = ticked;
+        analyse(true).catch(e => showError(e.message));
+      } } }, 'Apply');
+      box.append(h('div', { class: 'q' },
+        h('div', {}, h('b', {}, q.choice), ` has ${q.n} price${q.n > 1 ? 's' : ''} (${q.prices.map(p => `£${p}`).join(', ')}) for ${q.sizes.length} sizes. Which sizes is it sold in?`),
+        h('div', { class: 'muted' }, `${q.products} product${q.products > 1 ? 's' : ''} (e.g. ${q.sample.join(', ')}); ranges: ${q.ranges.join(', ')}`),
+        h('div', { class: 'row' }, ...boxes, apply, status)));
+    }
+  }
+
+  function nameInput(value, placeholder) { return h('input', { type: 'text', value: value ?? '', placeholder: placeholder || '' }); }
+
+  function renderNames(d) {
+    const box = clear($('names'));
+    const choiceInputs = [], optionInputs = [];
+    box.append(h('p', { class: 'muted' }, 'Change a name and press "Update preview". Leave a default choice (like "without winged headboard") empty so it is not shown.'));
+    const t1 = h('table', { class: 'grid' }, h('tr', {}, h('th', {}, 'CFS name'), h('th', {}, 'Store name'), h('th', {}, 'Products'), h('th', {}, '')));
+    for (const c of d.setup.choices) {
+      const inp = nameInput(c.store, '(default, not shown)');
+      choiceInputs.push([c.cfs, c.store, inp]);
+      t1.append(h('tr', {}, h('td', {}, c.cfs), h('td', {}, inp), h('td', {}, c.products), h('td', { class: 'muted' }, c.note || (c.known ? '' : 'new name: check it'))));
+    }
+    const t2 = h('table', { class: 'grid' }, h('tr', {}, h('th', {}, 'Option'), h('th', {}, 'Store name'), h('th', {}, 'Products')));
+    for (const o of d.setup.optionNames) {
+      const inp = nameInput(o.name);
+      optionInputs.push([o.key, o.name, inp]);
+      t2.append(h('tr', {}, h('td', {}, o.choices.join(', ') + (o.choices.length >= 4 ? ', …' : '')), h('td', {}, inp), h('td', {}, o.products)));
+    }
+    box.append(h('div', { class: 'scroll' }, t1), h('h4', {}, 'Option names'), t2);
+    state.collectNames = () => {
+      for (const [cfs, orig, inp] of choiceInputs) { const v = inp.value.trim(); if (v !== (orig ?? '')) state.profile.names[cfs] = v === '' ? null : v; }
+      for (const [key, orig, inp] of optionInputs) { const v = inp.value.trim(); if (v && v !== orig) state.profile.optionNames[key] = v; }
+    };
+  }
+
+  function renderPreview(d) {
+    const warns = d.rows.filter(r => r.warnings.length).length;
+    const stat = (n, label) => h('div', {}, h('b', {}, n), label);
+    clear($('preview-stats')).append(stat(d.stats.products, 'products'), stat(d.stats.variants, 'variants'), stat(d.fabrics, 'fabrics (not variants)'),
+      stat(d.stats.needAnswers, 'need a size answer'), stat(d.stats.blocked, 'blocked'), stat(warns, 'with warnings'));
+
+    const rc = clear($('range-check'));
+    if (d.ranges) {
+      rc.append(h('h4', {}, `Collections: ${d.ranges.ranges.length} active CFS range${d.ranges.ranges.length === 1 ? '' : 's'}, ${d.ranges.total} products`),
+        h('table', { class: 'grid' }, h('tr', {}, h('th', {}, 'Range'), h('th', {}, 'Handle'), h('th', {}, 'Products')),
+          ...d.ranges.ranges.map(r => h('tr', {}, h('td', {}, r.title), h('td', {}, r.handle), h('td', {}, r.products)))));
+      if (d.ranges.problems.length) rc.append(h('ul', { class: 'warnlist' }, ...d.ranges.problems.slice(0, 8).map(p => h('li', {}, p))));
+      else rc.append(h('p', { class: 'muted' }, 'Count check passed: every product is in one active range.'));
+    } else rc.append(h('p', { class: 'muted' }, 'Upload the ranges export to check the collections.'));
+
+    const fr = clear($('free-rule'));
+    if (d.freeByRule.length) {
+      fr.append(h('details', {}, h('summary', {}, `${d.freeByRule.length} add-on price${d.freeByRule.length > 1 ? 's' : ''} treated as free (same price as the first size)`),
+        h('p', { class: 'muted' }, 'CFS shows a free choice at the first size\'s price. If a real add-on happens to cost exactly that, it would be wrongly free: check these.'),
+        h('ul', {}, ...d.freeByRule.map(f => h('li', {}, `${f.choice}: shown at £${f.price} on ${f.products} product${f.products > 1 ? 's' : ''}`)))));
+    }
+    drawTable();
+  }
+
+  function drawTable() {
+    const d = state.data, f = $('filter').value;
+    const rows = d.rows.filter(r => f === 'all' || (f === 'warn' && r.warnings.length) || (f === 'blocked' && r.status !== 'ready'));
+    const t = clear($('preview-table'));
+    t.className = 'grid';
+    t.append(h('tr', {}, ...['Product', 'Type', 'Range', 'Options', 'Variants', 'Price range', 'Photos', 'Status'].map(x => h('th', {}, x))));
+    for (const r of rows) {
+      const tr = h('tr', { class: 'click', on: { click: () => showDetail(r.handle) } },
+        h('td', {}, r.title, r.warnings.length ? h('ul', { class: 'warnlist' }, ...r.warnings.slice(0, 3).map(w => h('li', {}, w)), r.warnings.length > 3 ? h('li', {}, `+ ${r.warnings.length - 3} more`) : null) : null),
+        h('td', {}, r.type), h('td', {}, r.range.replace(/^.* (?=\S+ Collection$)/, '')), h('td', {}, r.options), h('td', {}, r.variants),
+        h('td', {}, r.variants ? `£${r.priceMin} to £${r.priceMax}` : ''), h('td', {}, r.photos),
+        h('td', {}, h('span', { class: `tag ${r.status === 'ready' ? 'ok' : 'bad'}` }, r.status === 'ready' ? 'ready' : r.status === 'needs-answers' ? 'needs a size answer' : 'blocked')));
+      t.append(tr);
+    }
+    if (!rows.length) t.append(h('tr', {}, h('td', { colspan: 8 }, 'Nothing to show.')));
+  }
+
+  async function showDetail(handle) {
+    const box = clear($('detail'));
+    box.append(h('p', { class: 'muted' }, 'Loading…'));
+    try {
+      const d = await api(`/api/import/product?sessionId=${state.sessionId}&handle=${encodeURIComponent(handle)}`);
+      const f = d.fields, m = f.metafields;
+      const optNames = d.options.map(o => o.name);
+      clear(box).append(h('div', { class: 'detail' },
+        h('h3', {}, f.title), h('p', { class: 'muted' }, `${f.type} · ${f.range} · handle: ${d.handle} · ${f.images.length} photo(s) · ${d.variants.length} variants`),
+        d.warnings.length ? h('ul', { class: 'warnlist' }, ...d.warnings.map(w => h('li', {}, w))) : null,
+        h('p', {}, h('b', {}, 'Options: '), d.options.map(o => `${o.name}: ${o.values.join(', ')}`).join('  |  ')),
+        d.fabrics.length ? h('p', {}, h('b', {}, `Fabrics (${d.fabrics.length}, not variants, range "${m['details.fabric_range']}"): `), d.fabrics.slice(0, 12).join(', '), d.fabrics.length > 12 ? ', …' : '') : h('p', { class: 'muted' }, 'No fabrics on this product.'),
+        h('p', {}, h('b', {}, 'Tags: '), f.tags.join(', ')),
+        h('details', {}, h('summary', {}, 'Details fields'), h('pre', {}, Object.entries(m).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.map(x => `\n   - ${x}`).join('') : v}`).join('\n'))),
+        h('details', { open: true }, h('summary', {}, `Every variant (${d.variants.length})`),
+          h('div', { class: 'scroll' }, h('table', { class: 'grid' }, h('tr', {}, ...optNames.map(n => h('th', {}, n)), h('th', {}, 'Price'), h('th', {}, 'SKU')),
+            ...d.variants.map(v => h('tr', {}, ...optNames.map(n => h('td', {}, v.options[n])), h('td', {}, `£${v.price}`), h('td', {}, v.sku))))))));
+      box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (err) { showError(err.message); }
+  }
+
+  async function downloadCsv() {
+    const token = await shopify.idToken();
+    const res = await fetch(`/api/import/plan.csv?sessionId=${state.sessionId}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) return showError('Could not make the CSV.');
+    const a = h('a', { href: URL.createObjectURL(await res.blob()), download: `${state.data.brand.vendor.toLowerCase().replace(/\W+/g, '-')}-import-plan.csv` });
+    document.body.append(a); a.click(); a.remove();
+  }
+
+  async function save() {
+    state.collectNames && state.collectNames();
+    $('save-status').textContent = 'Saving…';
+    try {
+      await api('/api/import/setup', { method: 'PUT', body: JSON.stringify({ sessionId: state.sessionId, profile: state.profile }) });
+      $('save-status').textContent = 'Saved for this brand.';
+    } catch (err) { $('save-status').textContent = ''; showError(err.message); }
+  }
+
+  // ── 4. dry run and create; 5. go live ──
+  async function pollJob(jobId, panel, label) {
+    panel.hidden = false;
+    const stopBtn = h('s-button', { tone: 'critical', on: { click: () => api('/api/import/stop', { method: 'POST', body: JSON.stringify({ jobId }) }).catch(e => showError(e.message)) } }, 'Stop');
+    for (;;) {
+      const j = await api(`/api/import/job?jobId=${jobId}`);
+      const pr = j.progress;
+      clear(panel).append(h('div', { class: 'q' },
+        h('b', {}, `${label}${j.done ? (j.error ? ': stopped with an error' : ': finished') : '…'}`),
+        pr ? h('div', {}, h('progress', { max: pr.total, value: pr.done, style: 'width:100%' }), h('span', { class: 'muted' }, `${pr.done} of ${pr.total} (${pr.phase})`)) : null,
+        ...j.steps.slice(-3).map(t => h('div', { class: 'muted' }, t)),
+        !j.done ? h('div', { class: 'row' }, stopBtn, j.stopping ? h('span', { class: 'muted' }, 'Stopping after the current item…') : null) : null,
+        j.error ? h('p', { class: 'warnlist' }, j.error) : null));
+      if (j.done) return j;
+      await new Promise(r => setTimeout(r, 1500));
+    }
+  }
+
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+  function renderDry(r) {
+    const c = r.counts, box = clear($('dry-result'));
+    const rows = [
+      ['Fabrics to create', c.fabricsCreate, `${c.fabricsExist} already there`], ['Sample variants to add', c.samplesCreate, 'on the Free fabric sample product' + (r.sample ? ` (${r.sample.variants} now)` : '')],
+      ['Fabric range', c.rangeCreate, c.rangeCreate ? 'new' : 'already there'], ['Products to create (as drafts)', c.productsCreate, `${plural(c.variants, 'variant')}, ${plural(c.photos, 'photo')}`],
+      ['Products already in the store', c.productsExist, 'left alone'], ['Products not created', c.productsSkipped, 'needs an answer or is blocked'],
+      ['Collections to create (unpublished)', c.collectionsCreate, `${c.collectionsAdopt} existing to link by range ID, ${c.collectionsExist} already linked`]];
+    box.append(h('h4', {}, `Dry run (${r.scope === 'one-each' ? 'test of one of each type' : 'everything'}): nothing was written`),
+      h('table', { class: 'grid' }, ...rows.map(x => h('tr', {}, h('td', {}, x[0]), h('td', {}, h('b', {}, x[1])), h('td', { class: 'muted' }, x[2])))));
+    if (r.problems.length) box.append(h('ul', { class: 'warnlist' }, ...r.problems.map(p => h('li', {}, `${p.level === 'stop' ? 'STOP: ' : ''}${p.text}`))));
+    box.append(h('details', {}, h('summary', {}, `Products (${r.products.length})`), h('div', { class: 'scroll' }, h('table', { class: 'grid' }, h('tr', {}, ...['Product', 'Type', 'Variants', 'Photos', 'Will'].map(x => h('th', {}, x))),
+        ...r.products.map(p => h('tr', {}, h('td', {}, p.title), h('td', {}, p.type), h('td', {}, p.variants), h('td', {}, p.photos - p.badPhotos), h('td', {}, p.action === 'create' ? 'create as draft' : `${p.action}${p.reason ? `: ${p.reason}` : ''}`)))))),
+      h('details', {}, h('summary', {}, `Fabrics (${r.fabrics.length})`), h('div', { class: 'scroll' }, h('table', { class: 'grid' }, h('tr', {}, ...['Fabric', 'Family', 'Sample SKU', 'Swatch', 'Will'].map(x => h('th', {}, x))),
+        ...r.fabrics.map(f => h('tr', {}, h('td', {}, f.name), h('td', {}, f.family), h('td', {}, f.sku), h('td', {}, f.swatch ? 'yes' : 'missing'), h('td', {}, f.action + (f.reason ? `: ${f.reason}` : ''))))))),
+      h('details', {}, h('summary', {}, `Collections (${r.collections.length})`), h('table', { class: 'grid' }, h('tr', {}, ...['Collection', 'Handle', 'Products', 'Will'].map(x => h('th', {}, x))),
+        ...r.collections.map(x => h('tr', {}, h('td', {}, x.title), h('td', {}, x.handle), h('td', {}, x.products), h('td', {}, x.action === 'create' ? 'create, unpublished' : x.action === 'adopt' ? 'already in the store: add range ID' : 'already linked'))))));
+    state.dry = r;
+    $('create-row').hidden = r.blocked || (r.counts.productsCreate + r.counts.fabricsCreate + r.counts.collectionsCreate + r.counts.collectionsAdopt === 0);
+    $('create-confirm').hidden = true;
+  }
+
+  async function dryRun() {
+    busy($('btn-dry'), true);
+    $('create-row').hidden = true;
+    try {
+      const { jobId } = await api('/api/import/dryrun', { method: 'POST', body: JSON.stringify({ sessionId: state.sessionId, scope: $('scope').value }) });
+      const j = await pollJob(jobId, $('job-panel'), 'Dry run');
+      if (j.result) { $('job-panel').hidden = true; renderDry(j.result); }
+    } finally { busy($('btn-dry'), false); }
+  }
+
+  function askCreate() {
+    const r = state.dry, c = r.counts, box = clear($('create-confirm'));
+    box.hidden = false;
+    box.append(h('p', {}, h('b', {}, 'Create now? '), `${plural(c.productsCreate, 'draft product')} (${plural(c.variants, 'variant')}), ${plural(c.fabricsCreate, 'fabric')}, ${plural(c.samplesCreate, 'sample variant')}, ${plural(c.collectionsCreate, 'unpublished collection')}. Nothing goes live. The run can be undone from the Runs page.`),
+      h('div', { class: 'row' }, h('s-button', { variant: 'primary', on: { click: () => doCreate().catch(e => showError(e.message)) } }, 'Yes, create'), h('s-button', { on: { click: () => { box.hidden = true; } } }, 'Cancel')));
+  }
+
+  async function doCreate() {
+    $('create-confirm').hidden = true; $('create-row').hidden = true;
+    const { jobId } = await api('/api/import/run', { method: 'POST', body: JSON.stringify({ sessionId: state.sessionId, scope: state.dry.scope, confirm: true }) });
+    const j = await pollJob(jobId, $('job-panel'), 'Create');
+    if (j.result) {
+      const o = j.result, c = o.created;
+      $('job-panel').append(h('div', { class: 'q' }, h('b', {}, o.stopped ? 'Stopped. ' : 'Done. '),
+        `Created: ${plural(c.products, 'draft product')}, ${plural(c.fabrics, 'fabric')}, ${plural(c.samples, 'sample variant')}, ${plural(c.collections, 'collection')}${c.adopted ? `, ${c.adopted} existing collections linked` : ''}. Run ${o.runId} (Runs page has Undo).`,
+        o.failed.length ? h('ul', { class: 'warnlist' }, ...o.failed.slice(0, 10).map(f => h('li', {}, `${f.what}: ${f.message}`))) : null,
+        h('p', { class: 'muted' }, 'Check the drafts in Shopify admin, then go to step 5.')));
+    }
+  }
+
+  async function checkLive() {
+    busy($('btn-check-live'), true);
+    try {
+      const d = await api(`/api/import/lifecycle?sessionId=${state.sessionId}`);
+      const box = clear($('live-result'));
+      clear($('live-confirm')).hidden = true;
+      box.append(h('p', {}, `${plural(d.drafts.length, 'draft product')} waiting to be made active. ${plural(d.collections.length, 'collection')} not yet published${d.canPublish ? '' : ' (Online Store channel not found)'}.`));
+      const row = h('div', { class: 'row' });
+      if (d.drafts.length) row.append(h('s-button', { variant: 'primary', on: { click: () => askLive('activate', d) } }, `Make ${d.drafts.length} drafts active…`));
+      if (d.collections.length && d.canPublish) row.append(h('s-button', { variant: 'primary', on: { click: () => askLive('publish-collections', d) } }, `Publish ${d.collections.length} collections…`));
+      box.append(row);
+      if (d.drafts.length) box.append(h('details', {}, h('summary', {}, 'Which drafts'), h('ul', {}, ...d.drafts.slice(0, 200).map(x => h('li', {}, x.title)))));
+      if (d.collections.length) box.append(h('details', {}, h('summary', {}, 'Which collections'), h('ul', {}, ...d.collections.map(x => h('li', {}, x.title)))));
+    } finally { busy($('btn-check-live'), false); }
+  }
+
+  function askLive(kind, d) {
+    const box = clear($('live-confirm'));
+    box.hidden = false;
+    const text = kind === 'activate'
+      ? `Make ${plural(d.drafts.length, 'draft product')} of this brand active and put them on the Online Store. Customers will be able to buy them.`
+      : `Publish ${plural(d.collections.length, 'collection')} on the Online Store. They will appear on the website.`;
+    box.append(h('p', {}, h('b', {}, 'Are you sure? '), text),
+      h('div', { class: 'row' }, h('s-button', { variant: 'primary', on: { click: () => doLive(kind).catch(e => showError(e.message)) } }, 'Yes, go live'), h('s-button', { on: { click: () => { box.hidden = true; } } }, 'Cancel')));
+  }
+
+  async function doLive(kind) {
+    $('live-confirm').hidden = true;
+    const { jobId } = await api(`/api/import/${kind}`, { method: 'POST', body: JSON.stringify({ sessionId: state.sessionId, confirm: true }) });
+    const j = await pollJob(jobId, $('live-job'), kind === 'activate' ? 'Activate drafts' : 'Publish collections');
+    if (j.result) {
+      const o = j.result;
+      $('live-job').append(h('div', { class: 'q' }, h('b', {}, 'Done. '), kind === 'activate' ? `${o.activated} of ${o.total} products are active (${o.published} on the Online Store).` : `${o.published} of ${o.total} collections published.`,
+        ` Run ${o.runId}.`, o.failed.length ? h('ul', { class: 'warnlist' }, ...o.failed.slice(0, 10).map(f => h('li', {}, `${f.title}: ${f.message}`))) : null));
+      checkLive().catch(() => {});
+    }
+  }
+
+  const when = (id, fn) => $(id).addEventListener('click', () => fn().catch(err => showError(err.message)));
+  when('btn-read', async () => readFiles());
+  when('btn-update', async () => { state.collectNames && state.collectNames(); await analyse(true); });
+  when('btn-save', save);
+  when('btn-csv', downloadCsv);
+  when('btn-dry', dryRun);
+  when('btn-create', async () => askCreate());
+  when('btn-check-live', checkLive);
+  $('filter').addEventListener('change', () => state.data && drawTable());
+})();

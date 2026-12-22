@@ -4,6 +4,67 @@
         <s-banner id="scope-warning" tone="warning" hidden></s-banner>
       </s-stack>
     </s-section>
-    <s-section heading="Import a brand">
-      <s-paragraph>Upload the brand's CFS files here. This step is built in v2 (file upload, brand setup and preview).</s-paragraph>
+
+    <s-section heading="1. Upload the brand's CFS files">
+      <s-paragraph>Upload the files exactly as downloaded from CFS: the brand's <b>Shopify export</b> and the <b>ranges export</b>. A CFS <b>options file</b> is optional and saves questions. Any number of files at once; the app works out what each one is.</s-paragraph>
+      <div class="row">
+        <input type="file" id="files" multiple accept=".csv,text/csv">
+        <s-button id="btn-read" variant="primary">Read files</s-button>
+      </div>
+      <div id="upload-result"></div>
+    </s-section>
+
+    <s-section heading="2. Brand setup" id="setup-section" hidden>
+      <div id="setup-summary" class="muted"></div>
+      <div id="questions"></div>
+      <details id="names-details">
+        <summary>Store names for this brand's choices and options</summary>
+        <div id="names"></div>
+      </details>
+      <div class="row">
+        <s-button id="btn-update">Update preview</s-button>
+        <s-button id="btn-save" variant="primary">Save setup for this brand</s-button>
+        <span id="save-status" class="muted"></span>
+      </div>
+    </s-section>
+
+    <s-section heading="3. Preview (nothing is written to the store)" id="preview-section" hidden>
+      <div id="preview-stats" class="stats"></div>
+      <div id="range-check"></div>
+      <div id="free-rule"></div>
+      <div class="row">
+        <label>Show <select id="filter">
+          <option value="all">all products</option>
+          <option value="warn">products with warnings</option>
+          <option value="blocked">products that need attention</option>
+        </select></label>
+        <s-button id="btn-csv">Download plan as CSV</s-button>
+      </div>
+      <div class="scroll"><table id="preview-table"></table></div>
+      <div id="detail"></div>
+    </s-section>
+
+    <s-section heading="4. Dry run, then create drafts" id="create-section" hidden>
+      <s-paragraph>The <b>dry run</b> reads the store and the CFS page and lists exactly what would be created. It writes nothing. Creating is only allowed after a dry run, and always makes <b>draft</b> products and <b>unpublished</b> collections.</s-paragraph>
+      <div class="row">
+        <label>Scope <select id="scope">
+          <option value="one-each">Test: fabrics, plus one product of each type (do this first)</option>
+          <option value="all">All products and all collections</option>
+        </select></label>
+        <s-button id="btn-dry">Dry run</s-button>
+      </div>
+      <div id="dry-result"></div>
+      <div class="row" id="create-row" hidden>
+        <s-button id="btn-create" variant="primary">Create drafts in the store…</s-button>
+      </div>
+      <div id="create-confirm" class="q" hidden></div>
+      <div id="job-panel" hidden></div>
+    </s-section>
+
+    <s-section heading="5. Go live (after you have checked the drafts)" id="live-section" hidden>
+      <s-paragraph>Check the drafts in Shopify admin first. These two buttons change only this brand's products and collections, and each can be undone from the Runs page.</s-paragraph>
+      <div class="row"><s-button id="btn-check-live">Check what is waiting</s-button></div>
+      <div id="live-result"></div>
+      <div id="live-confirm" class="q" hidden></div>
+      <div id="live-job" hidden></div>
     </s-section>

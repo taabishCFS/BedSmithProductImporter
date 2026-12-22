@@ -25,11 +25,11 @@ app.get('/health', (req, res) => res.json({ status: 'ok', time: new Date().toISO
 
 // ── Pages: one shared layout (App Bridge, Polaris, sidebar menu) around each view ──
 const PAGES = [
-  { path: '/', view: 'import', title: 'Import brand' },
+  { path: '/', view: 'import', title: 'Import brand', script: 'import.js' },
   { path: '/fabrics', view: 'fabrics', title: 'Fabrics' },
   { path: '/collections', view: 'collections', title: 'Collections' },
   { path: '/review', view: 'review', title: 'Review' },
-  { path: '/runs', view: 'runs', title: 'Runs' },
+  { path: '/runs', view: 'runs', title: 'Runs', script: 'runs.js' },
 ];
 const read = f => fs.readFileSync(path.join(__dirname, 'views', f), 'utf8');
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
@@ -40,7 +40,8 @@ function renderPage(page) {
     .replace(/%SHOPIFY_API_KEY%/g, esc(process.env.SHOPIFY_API_KEY || ''))
     .replace(/%TITLE%/g, esc(page.title))
     .replace('%NAV%', nav)
-    .replace('%BODY%', read(`${page.view}.html`));
+    .replace('%BODY%', () => read(`${page.view}.html`))
+    .replace('%SCRIPTS%', page.script ? `  <script src="/assets/${page.script}"></script>` : '');
 }
 for (const page of PAGES) app.get(page.path, (req, res) => res.type('html').send(renderPage(page)));
 
