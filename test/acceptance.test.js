@@ -136,6 +136,7 @@ test('files are recognised by their columns, never their names', () => {
   assert.strictEqual(recogniseFile(['iBrand Id', 'RangeID', 'Product Name']), 'not-needed');   // CFS Product file
   assert.strictEqual(recogniseFile(['iProduct Id', 'Option', 'Price', 'DisplayOrder']), 'not-needed');   // CFS Variant file
   assert.strictEqual(recogniseFile(['ProductId', 'Image']), 'not-needed');   // CFS Gallery file
+  assert.strictEqual(recogniseFile(['Product Id', 'URL', 'Brand', 'Range', 'Brand Id', 'Range Id', 'Shopify SKU', 'Sale Price']), 'not-needed');   // CFS "Froogle Products" feed
   assert.strictEqual(recogniseFile(['a', 'b']), 'unknown');
 });
 
