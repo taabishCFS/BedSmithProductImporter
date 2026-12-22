@@ -1,6 +1,6 @@
 const express = require('express');
 const { createGql } = require('../utils/shopifyGql');
-const { forgetToken } = require('../lib/session');
+const { forgetToken, describeShopifyError } = require('../lib/session');
 
 const router = express.Router();
 const gql = createGql({ timeout: 30000, retryNetwork: true });
@@ -21,7 +21,10 @@ router.get('/me', async (req, res, next) => {
     res.json({ shop: d.shop, user: req.session.user, missingScopes: REQUIRED_SCOPES.filter(s => !has(s)) });
   } catch (err) {
     if (err.response?.status === 401) forgetToken();   // token revoked: exchange again next time
-    next(err);
+    const e = new Error(describeShopifyError('Shopify request', err));
+    e.status = 502;
+    console.error(`  ✗ [api/me] ${e.message}`);
+    next(e);
   }
 });
 
