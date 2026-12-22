@@ -18,16 +18,19 @@
           <div class="slot-head"><b>1. Shopify export</b><span class="tag need" id="tag-export">Required</span></div>
           <div class="muted">The brand's product file from CFS, named like <code>shopify_export-bed-monkey-384-….csv</code>. It holds every product, size, price and photo.</div>
           <div class="slot-files" id="files-export"></div>
+          <div><s-button data-pick="export">Upload Shopify export</s-button><input type="file" accept=".csv,text/csv" hidden data-input="export"></div>
         </div>
         <div class="slot" id="slot-ranges">
           <div class="slot-head"><b>2. Ranges export</b><span class="tag need" id="tag-ranges">Required</span></div>
           <div class="muted">The list of all CFS ranges, named like <code>ranges_export_….csv</code>. It is used to create the brand's collections. The same file works for every brand.</div>
           <div class="slot-files" id="files-ranges"></div>
+          <div><s-button data-pick="ranges">Upload ranges export</s-button><input type="file" accept=".csv,text/csv" hidden data-input="ranges"></div>
         </div>
         <div class="slot" id="slot-options">
           <div class="slot-head"><b>3. Options file</b><span class="tag opt" id="tag-options">Optional</span></div>
-          <div class="muted">A CFS "Options" CSV for the brand's products (it has the columns <code>iProAttrParentId</code> and <code>headerTxt</code>). Not needed, but it answers the size questions for you. Add every one you have.</div>
+          <div class="muted">CFS gives each group of products three small files: <code>… Product.csv</code>, <code>… Variant.csv</code> and <code>… Options.csv</code> (for example <code>Divan Beds 1 Options.csv</code>). Add the one ending in <b>Options</b>. Skip Product and Variant. It is not needed, but it tells the app which sizes every extra applies to, so you get fewer questions. If the brand has several groups, add each Options file.</div>
           <div class="slot-files" id="files-options"></div>
+          <div><s-button data-pick="options">Upload options file(s)</s-button><input type="file" accept=".csv,text/csv" multiple hidden data-input="options"></div>
         </div>
       </div>
       <div id="upload-result"></div>

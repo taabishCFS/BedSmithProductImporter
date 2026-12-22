@@ -19,8 +19,9 @@
   const added = [];
   const SLOT = { 'shopify-export': 'export', 'ranges-export': 'ranges', options: 'options' };
 
-  function addFiles(list) {
-    for (const f of list) if (!added.some(a => a.name === f.name && a.size === f.size)) added.push(f);
+  const expected = new Map();   // file name -> the box the team used for it
+  function addFiles(list, slot) {
+    for (const f of list) { if (!added.some(a => a.name === f.name && a.size === f.size)) added.push(f); if (slot) expected.set(f.name, slot); }
     $('files').value = '';
     return upload();
   }
@@ -56,6 +57,11 @@
     const out = clear($('upload-result'));
     if (other.length) {
       out.append(h('p', { class: 'muted' }, 'Other files (not used):'), h('div', { class: 'slot-files' }, ...other.map(f => fileRow(f, f.kind === 'unknown' ? 'not recognised: is it a CFS export?' : 'not needed, the Shopify export already has this'))));
+    }
+    const LABELS = { export: 'Shopify export', ranges: 'ranges export', options: 'options file' };
+    for (const f of files) {
+      const want = expected.get(f.name), got = SLOT[f.kind];
+      if (want && want !== got) out.append(h('p', { class: 'warnlist' }, got ? `"${f.name}" is not a ${LABELS[want]}: it is a ${LABELS[got]}, so it was put in that box.` : `"${f.name}" is not a ${LABELS[want]}, and the app does not need it.`));
     }
     if (r?.brand) out.append(h('p', {}, h('b', {}, `${r.brand.vendor}`), `${r.brand.id ? ` (CFS brand ${r.brand.id})` : ''}: ${r.products} products found${r.optionProducts ? `, ${r.optionProducts} covered by an options file` : ''}.`));
     else if (added.length) out.append(h('p', { class: 'warnlist' }, 'Add the brand\'s Shopify export to continue.'));
@@ -357,6 +363,8 @@
   const when = (id, fn) => $(id).addEventListener('click', () => fn().catch(err => showError(err.message)));
   $('btn-choose').addEventListener('click', () => $('files').click());
   $('files').addEventListener('change', () => addFiles([...$('files').files]).catch(e => showError(e.message)));
+  document.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', () => document.querySelector(`[data-input="${b.dataset.pick}"]`).click()));
+  document.querySelectorAll('[data-input]').forEach(i => i.addEventListener('change', () => { const list = [...i.files]; i.value = ''; addFiles(list, i.dataset.input).catch(e => showError(e.message)); }));
   const drop = $('drop');
   ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
