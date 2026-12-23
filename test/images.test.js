@@ -47,7 +47,7 @@ test('diff: adds missing photos, fixes the main photo and order, leaves complete
   assert.deepStrictEqual(d.changes.map(c => [c.pid, c.add.length, c.mainChange, c.reorder]), [['1', 2, false, true], ['3', 0, true, true]]);
   const old = diffImages({ byPid: new Map([['1', { main: U('m'), gallery: [], names: [] }]]), products: [prod('1', ['m', 'old1', 'old2'])] }).changes[0];
   assert.deepStrictEqual([old.add.length, old.detachIds.length], [0, 2]);   // old photos are listed to detach, nothing is deleted
-  assert.deepStrictEqual(d.upToDate, ['P2']);
+  assert.deepStrictEqual(d.upToDate.map(x => x.title), ['P2']);
   assert.deepStrictEqual(d.noPhotosInFiles.map(x => x.pid), ['5']);
   assert.deepStrictEqual(d.notInStore.sort(), ['4', '9']);
   assert.strictEqual(keyOf(S('import-ab-2')), keyOf(U('import-ab-2')));
@@ -62,4 +62,15 @@ const BM = 'C:/Users/Admin/Documents/Bed&MattressStore/Bed Monkey/';
   assert.strictEqual(e.main, 'https://images.choicefurnituresuperstore.co.uk/images2/Bedrooms/Beds/import-0ca41fc39dbaed91f2f603f56cc96aba-2.jpg');
   assert.strictEqual(e.gallery.length, 4);
   assert.strictEqual(e.names.length, 5);
+});
+
+test('dry run: nothing is sent, and the log lists every photo that would be added or taken off', async () => {
+  const { applyImages } = require('../lib/images/apply');
+  const byPid = new Map([['1', { main: U('m'), gallery: [U('g1')], names: [], vendor: 'A' }]]);
+  const p = prod('1', ['m', 'old']); p.vendor = 'Bed Monkey';
+  const diff = diffImages({ byPid, products: [p] });
+  const out = await applyImages({ diff, selected: new Set(['img:1']), replace: true, dry: true, getClient: async () => { throw new Error('a dry run must not touch the store'); }, run: null });
+  assert.deepStrictEqual([out.applied, out.added, out.detached, out.failed.length], [1, 1, 1, 0]);
+  assert.deepStrictEqual(out.log.map(r => [r.mode, r.brand, r.action]), [['Dry run', 'Bed Monkey', 'Add photo'], ['Dry run', 'Bed Monkey', 'Put photos in order'], ['Dry run', 'Bed Monkey', 'Take old photo off']]);
+  assert.ok(out.log[2].photo.includes('old'));
 });

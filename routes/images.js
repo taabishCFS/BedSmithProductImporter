@@ -27,7 +27,7 @@ const sessions = new Map();
 const get = id => { const s = sessions.get(String(id || '')); if (!s) { const e = new Error('These photo files have expired. Upload them again.'); e.status = 404; throw e; } s.touched = Date.now(); return s; };
 
 const Q = `query($q: String!, $after: String) { products(first: 10, after: $after, query: $q) {
-  nodes { id handle title variants(first: 1) { nodes { sku } }
+  nodes { id handle title vendor variants(first: 1) { nodes { sku } }
     media(first: 100) { nodes { id ... on MediaImage { image { url } } } pageInfo { hasNextPage } } }
   pageInfo { hasNextPage endCursor } } }`;
 
@@ -37,7 +37,7 @@ async function readStoreMedia(client, vendor, onProgress) {
     const d = await gql(client, Q, { q: `vendor:'${vendor.replace(/'/g, "\\'")}'`, after });
     for (const n of d.products.nodes) {
       if (n.media.pageInfo.hasNextPage) throw new Error(`${n.title} has more than 100 photos: the Images tab cannot handle it`);
-      out.push({ id: n.id, handle: n.handle, title: n.title, variants: n.variants.nodes, media: n.media.nodes.map(m => ({ id: m.id, url: m.image?.url || null })) });
+      out.push({ id: n.id, handle: n.handle, title: n.title, vendor: n.vendor, variants: n.variants.nodes, media: n.media.nodes.map(m => ({ id: m.id, url: m.image?.url || null })) });
     }
     onProgress && onProgress(out.length);
     if (!d.products.pageInfo.hasNextPage) break;
@@ -45,6 +45,14 @@ async function readStoreMedia(client, vendor, onProgress) {
   }
   return out;
 }
+
+// Brands in the store, for the brand drop-down
+router.get('/vendors', async (req, res, next) => {
+  try {
+    const d = await gql(await getClient(), `{ productVendors(first: 250) { edges { node } } }`);
+    res.json({ vendors: d.productVendors.edges.map(e => e.node).filter(Boolean).sort() });
+  } catch (err) { next(err); }
+});
 
 router.post('/upload', upload.array('files', 12), (req, res, next) => {
   try {
@@ -65,17 +73,24 @@ router.post('/upload', upload.array('files', 12), (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+const csvCell = v => { const t = String(v == null ? '' : v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+const hashOf = (ids, replace) => crypto.createHash('sha1').update(JSON.stringify([[...ids].sort(), !!replace])).digest('hex');
+
 router.post('/preview', express.json({ limit: '1mb' }), (req, res, next) => {
   try {
     const s = get(req.body.sessionId);
-    const vendor = String(req.body.vendor || s.vendor || '').trim();
-    if (!vendor) { const e = new Error('Type the brand name (the vendor in Shopify), for example Bed Monkey'); e.status = 400; throw e; }
-    s.vendor = vendor;
+    const vendors = [...new Set((req.body.vendors || []).map(v => String(v).trim()).filter(Boolean))];
+    if (!vendors.length) { const e = new Error('Choose at least one brand'); e.status = 400; throw e; }
+    s.vendors = vendors;
     const job = jobs.start('update-preview', async j => {
       const client = await getClient();
-      j.step(`Reading ${vendor}'s photos from the store`);
-      const products = await readStoreMedia(client, vendor, n => j.step(`Read ${n} products from the store`));
-      if (!products.length) throw new Error(`No products with the vendor "${vendor}" were found in the store`);
+      const products = [];
+      for (const v of vendors) {
+        j.step(`Reading ${v}'s photos from the store`);
+        const list = await readStoreMedia(client, v, n => j.step(`${v}: read ${n} products`));
+        products.push(...list);
+      }
+      if (!products.length) throw new Error(`No products were found in the store for: ${vendors.join(', ')}`);
       const diff = diffImages({ byPid: s.byPid, products });
       const urls = diff.changes.flatMap(c => c.add);
       j.step(`Checking ${new Set(urls).size} new photo links`);
@@ -83,34 +98,61 @@ router.post('/preview', express.json({ limit: '1mb' }), (req, res, next) => {
       const broken = [];
       for (const c of diff.changes) {
         const bad = c.add.filter(u => status.get(u) === false);
-        if (bad.length) { broken.push({ title: c.title, urls: bad }); c.add = c.add.filter(u => !bad.includes(u)); c.want = c.want.filter(u => !bad.includes(u)); }
+        if (bad.length) { broken.push({ title: c.title, vendor: c.vendor, urls: bad }); c.add = c.add.filter(u => !bad.includes(u)); c.want = c.want.filter(u => !bad.includes(u)); }
       }
       diff.changes = diff.changes.filter(c => c.add.length || c.reorder || c.detachIds.length);
       s.diff = { ...diff, at: Date.now() };
-      return { inStore: products.length, upToDate: diff.upToDate.length, noPhotosInFiles: diff.noPhotosInFiles.length, notInStore: diff.notInStore.length, mismatched: diff.mismatched.slice(0, 20), broken,
-        changes: diff.changes.map(c => ({ id: c.id, title: c.title, handle: c.handle, label: c.label, add: c.add.length, detach: c.detachIds.length, have: c.haveCount, want: c.want.length, mainChange: c.mainChange })) };
+      s.dryKey = null; s.lastLog = null;
+      const brands = vendors.map(v => {
+        const inStore = products.filter(p => p.vendor === v).length;
+        const update = diff.changes.filter(c => c.vendor === v).length;
+        const same = diff.upToDate.filter(x => x.vendor === v).length;
+        const none = diff.noPhotosInFiles.filter(x => x.vendor === v).length;
+        return { vendor: v, inStore, update, same, none };
+      });
+      return { brands, inStore: products.length, update: diff.changes.length, same: diff.upToDate.length, none: diff.noPhotosInFiles.length, mismatched: diff.mismatched.slice(0, 20), broken,
+        changes: diff.changes.map(c => ({ id: c.id, vendor: c.vendor, title: c.title, handle: c.handle, label: c.label, add: c.add.length, detach: c.detachIds.length, have: c.haveCount, want: c.want.length, mainChange: c.mainChange })) };
     });
     res.json({ jobId: job.id });
   } catch (err) { next(err); }
 });
 
+// dry: runs the same steps but writes nothing and keeps a log; a live run needs a dry run of the same ticks first
 router.post('/apply', express.json({ limit: '1mb' }), (req, res, next) => {
   try {
     const s = get(req.body.sessionId);
-    if (!req.body.confirm) { const e = new Error('Confirm first'); e.status = 400; throw e; }
+    const dry = !!req.body.dry, replace = !!req.body.replace;
     if (!s.diff || Date.now() - s.diff.at > FRESH_MS) { const e = new Error('Compare with the store first (it expires after an hour)'); e.status = 409; throw e; }
     const selected = new Set((req.body.ids || []).map(String));
     if (!selected.size) { const e = new Error('Nothing is ticked'); e.status = 400; throw e; }
+    const key = hashOf(selected, replace);
+    if (!dry) {
+      if (!req.body.confirm) { const e = new Error('Confirm first'); e.status = 400; throw e; }
+      if (s.dryKey !== key || Date.now() - s.dryAt > FRESH_MS) { const e = new Error('Do a dry run first with the same ticks (it expires after an hour or when anything changes)'); e.status = 409; throw e; }
+    }
     const d = s.diff;
-    const job = jobs.start('images', async j => {
-      const run = undoLog.startRun('update-images', `${s.vendor}: photos on ${selected.size} products`, s.vendor.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
-      j.runId = run.id;
-      const out = await applyImages({ diff: d, selected, getClient, run, replace: !!req.body.replace, ctx: { onStep: t => j.step(t), onProgress: p => j.progress(p), shouldStop: () => j.stopRequested } });
-      undoLog.save(run);
-      s.diff = null;
-      return { runId: run.id, applied: out.applied, added: out.added, detached: out.detached, failed: out.failed, stopped: out.stopped };
+    const brandKey = (s.vendors || []).join('-').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const job = jobs.start(dry ? 'dry-run' : 'images', async j => {
+      const run = dry ? null : undoLog.startRun('update-images', `${(s.vendors || []).join(', ')}: photos on ${selected.size} products`, brandKey);
+      if (run) j.runId = run.id;
+      const out = await applyImages({ diff: d, selected, getClient, run, replace, dry, ctx: { onStep: t => j.step(t), onProgress: p => j.progress(p), shouldStop: () => j.stopRequested } });
+      if (run) undoLog.save(run);
+      s.lastLog = out.log;
+      if (dry) { s.dryKey = key; s.dryAt = Date.now(); } else { s.diff = null; s.dryKey = null; }
+      return { dry, runId: run ? run.id : null, applied: out.applied, added: out.added, detached: out.detached, failed: out.failed, stopped: out.stopped };
     });
     res.json({ jobId: job.id });
+  } catch (err) { next(err); }
+});
+
+// The log of the last dry run or live run, as a CSV that Excel opens
+router.get('/log.csv', (req, res, next) => {
+  try {
+    const s = get(req.query.sessionId);
+    if (!s.lastLog) { const e = new Error('There is no run to download yet'); e.status = 404; throw e; }
+    const cols = [['time', 'Time'], ['mode', 'Dry run or live'], ['brand', 'Brand'], ['product', 'Product'], ['handle', 'Handle'], ['cfsId', 'CFS product ID'], ['action', 'Action'], ['photo', 'Photo'], ['result', 'Result']];
+    const lines = [cols.map(c => c[1]).join(',')].concat(s.lastLog.map(r => cols.map(c => csvCell(r[c[0]])).join(',')));
+    res.type('text/csv').send('\uFEFF' + lines.join('\r\n'));
   } catch (err) { next(err); }
 });
 

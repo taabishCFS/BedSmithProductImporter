@@ -9,9 +9,10 @@
       </div>
       <div id="img-status" class="status" role="status" aria-live="polite" hidden></div>
       <div id="img-files-list"></div>
-      <div id="img-brand" class="row" hidden>
-        <label>Brand name in Shopify (vendor): <input id="img-vendor" type="text" style="min-width:220px"></label>
-        <s-button id="img-compare" variant="primary">Compare with the store</s-button>
+      <div id="img-brand" hidden>
+        <p><b>Which brands should get these photos?</b> <span class="muted" id="img-vendor-note">The gallery feed covers every CFS brand, so tick the brands in your store to update.</span></p>
+        <div id="img-vendors" class="chips"></div>
+        <div class="row"><s-button id="img-compare" variant="primary">Compare with the store</s-button></div>
       </div>
       <div id="img-job" hidden></div>
       <div id="img-result"></div>

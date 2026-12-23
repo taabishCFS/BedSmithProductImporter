@@ -38,12 +38,24 @@
       const r = await api('/api/images/upload', { method: 'POST', body: fd });
       sessionId = r.sessionId; renderFiles(r.files);
       $('img-brand').hidden = false;
-      if (r.vendor) $('img-vendor').value = r.vendor;
+      await showVendors(r.vendor ? [r.vendor] : []);
       const extra = r.namesOnly ? ` ${plural(r.namesOnly, 'product')} only have photo file names (no web addresses), so their photos cannot be added from these files.` : '';
       const noGal = r.withLinks && !r.withGallery ? ' No gallery photo links yet: add the Shopify export (or a gallery feed with full links) to update the gallery photos. Only the main photos can be updated from these files.' : '';
       setStatus(r.withLinks ? 'ok' : 'bad', r.withLinks ? `✓ ${plural(r.withLinks, 'product')} with photo links found (${plural(r.withGallery, 'product')} with gallery photos).${noGal}${extra}` : `No photo links found.${extra} Add the Shopify export, the CFS Products file or a gallery feed with full links.`);
 
     } catch (e) { setStatus('bad', `Upload failed: ${e.message}`); }
+  }
+  let vendorList = null;
+  async function showVendors(fromFiles) {
+    if (!vendorList) { try { vendorList = (await api('/api/images/vendors')).vendors; } catch (e) { vendorList = []; } }
+    const box = clear($('img-vendors'));
+    const keep = new Set([...box.querySelectorAll('input:checked')].map(i => i.value));
+    const names = [...new Set([...vendorList, ...fromFiles])].sort();
+    for (const v of names) {
+      const cb = h('input', { type: 'checkbox', value: v }); cb.checked = keep.has(v) || fromFiles.includes(v);
+      box.append(h('label', { class: 'chip' }, cb, ' ', v));
+    }
+    $('img-vendor-note').textContent = fromFiles.length ? `Brand taken from the files: ${fromFiles.join(', ')}. You can tick more.` : 'The gallery feed covers every CFS brand, so tick the brands in your store to update.';
   }
   function addFiles(list) {
     for (const f of list) if (!added.some(a => a.name === f.name && a.size === f.size)) added.push(f);
@@ -66,57 +78,123 @@
   }
 
   async function compare() {
+    const vendors = [...$('img-vendors').querySelectorAll('input:checked')].map(i => i.value);
+    if (!vendors.length) { showError('Tick at least one brand first'); return; }
     clear($('img-result')); $('img-confirm').hidden = true;
     try {
-      const { jobId } = await api('/api/images/preview', { method: 'POST', body: JSON.stringify({ sessionId, vendor: $('img-vendor').value }) });
+      const { jobId } = await api('/api/images/preview', { method: 'POST', body: JSON.stringify({ sessionId, vendors }) });
       const j = await poll(jobId, 'Comparing');
       if (j.result) { $('img-job').hidden = true; data = j.result; render(); }
     } catch (e) { showError(e.message); }
   }
 
-  function count() { const n = [...boxes.values()].filter(b => b.checked).length; $('img-apply') && ($('img-apply').textContent = `Update photos on ${plural(n, 'product')}…`, $('img-apply').disabled = !n); }
+  // ── results: summary per brand, then every product with a tick box, grouped by brand ──
+  const vBoxes = new Map();   // vendor -> its "tick all" box
+  let dryDone = false, lastRunId = null;
+
+  function selected() { return [...boxes].filter(([, b]) => b.checked).map(([id]) => id); }
+  function replaceOn() { return $('img-replace') ? $('img-replace').checked : true; }
+
+  function count() {
+    const ids = selected(), sel = data.changes.filter(c => ids.includes(c.id));
+    const add = sel.reduce((a, c) => a + c.add, 0), old = replaceOn() ? sel.reduce((a, c) => a + c.detach, 0) : 0;
+    $('img-sel').textContent = `${plural(ids.length, 'product')} ticked: ${plural(add, 'photo')} to add${replaceOn() ? `, ${plural(old, 'old photo')} to take off` : ''}.`;
+    $('img-dry').disabled = !ids.length;
+    $('img-apply').disabled = !ids.length || !dryDone;
+    for (const [v, all] of vBoxes) { const mine = data.changes.filter(c => c.vendor === v); const n = mine.filter(c => boxes.get(c.id).checked).length; all.checked = n === mine.length && n > 0; all.indeterminate = n > 0 && n < mine.length; }
+    $('img-all').checked = ids.length === data.changes.length;
+  }
+  function changed() { dryDone = false; $('img-dry-note').textContent = ''; count(); }
 
   function render() {
     const d = data, box = clear($('img-result'));
-    box.append(h('p', {}, `${plural(d.inStore, 'product')} in the store. ${d.upToDate} already have all their photos, ${plural(d.changes.length, 'product')} need photos.`));
-    if (d.noPhotosInFiles) box.append(h('p', { class: 'muted' }, `${plural(d.noPhotosInFiles, 'store product')} ${d.noPhotosInFiles === 1 ? 'has' : 'have'} no photo links in the files, so they are left alone.`));
-    if (d.notInStore) box.append(h('p', { class: 'muted' }, `${plural(d.notInStore, 'product')} in the files ${d.notInStore === 1 ? 'is' : 'are'} not in the store (the Images tab never creates products).`));
+    boxes.clear(); vBoxes.clear(); dryDone = false; lastRunId = null;
+    box.append(h('div', { class: `status ${d.update ? '' : 'ok'}` }, h('span', {}, d.update
+      ? `${plural(d.inStore, 'product')} checked: ${d.update} will be updated, ${d.same} will not change${d.none ? `, ${d.none} have no photos in the files and are left alone` : ''}.`
+      : `✓ ${plural(d.inStore, 'product')} checked: all of them already have their photos. Nothing to update.`)));
+    box.append(h('table', { class: 'grid' }, h('tr', {}, h('th', {}, 'Brand'), h('th', {}, 'Products in the store'), h('th', {}, 'Will be updated'), h('th', {}, 'Will not change'), h('th', {}, 'Not in the files')),
+      ...d.brands.map(b => h('tr', {}, h('td', {}, h('b', {}, b.vendor)), h('td', {}, b.inStore), h('td', {}, b.update ? h('b', {}, b.update) : 0), h('td', {}, b.same), h('td', {}, b.none)))));
     if (d.mismatched.length) box.append(h('p', { class: 'warnlist' }, `The gallery file lists a different number of photos than the links for: ${d.mismatched.map(m => `${m.title} (${m.listed} listed, ${m.links} links)`).join('; ')}`));
     if (d.broken.length) box.append(h('p', { class: 'warnlist' }, `These photo links do not load and are skipped: ${d.broken.map(b => `${b.title} (${b.urls.length})`).join('; ')}`));
-    if (!d.changes.length) { box.append(h('p', {}, h('b', {}, 'Every product already has its photos.'))); return; }
-    boxes.clear();
-    const all = h('input', { type: 'checkbox' }); all.checked = true;
-    all.addEventListener('change', () => { for (const b of boxes.values()) b.checked = all.checked; count(); });
-    box.append(h('div', { class: 'scroll' }, h('table', { class: 'grid' },
-      h('tr', {}, h('th', {}, all), h('th', {}, 'Product'), h('th', {}, 'Change'), h('th', {}, 'Photos now → after')),
-      ...d.changes.map(c => { const cb = h('input', { type: 'checkbox' }); cb.checked = true; cb.addEventListener('change', count); boxes.set(c.id, cb);
-        return h('tr', {}, h('td', {}, cb), h('td', {}, c.title), h('td', {}, c.label), h('td', {}, `${c.have} → ${c.have + c.add}${c.detach ? ` (old photos: ${c.detach} to take off)` : ''}`)); }))));
-    const rep = h('input', { type: 'checkbox', id: 'img-replace' }); rep.checked = true; rep.addEventListener('change', count);
+    if (!d.update) return;
+
+    const all = h('input', { type: 'checkbox', id: 'img-all' }); all.checked = true;
+    all.addEventListener('change', () => { for (const b of boxes.values()) b.checked = all.checked; changed(); });
+    box.append(h('p', {}, h('label', {}, all, ' ', h('b', {}, 'Tick all products'))));
+    for (const b of d.brands.filter(x => x.update)) {
+      const mine = d.changes.filter(c => c.vendor === b.vendor);
+      const vAll = h('input', { type: 'checkbox' }); vAll.checked = true; vBoxes.set(b.vendor, vAll);
+      vAll.addEventListener('change', () => { for (const c of mine) boxes.get(c.id).checked = vAll.checked; changed(); });
+      box.append(h('details', { open: true }, h('summary', {}, vAll, ' ', h('b', {}, b.vendor), h('span', { class: 'muted' }, `  ${b.update} to update, ${b.same} will not change`)),
+        h('div', { class: 'scroll' }, h('table', { class: 'grid' },
+          h('tr', {}, h('th', {}, ''), h('th', {}, 'Brand'), h('th', {}, 'Product'), h('th', {}, 'What will happen'), h('th', {}, 'Photos now → after')),
+          ...mine.map(c => { const cb = h('input', { type: 'checkbox' }); cb.checked = true; cb.addEventListener('change', changed); boxes.set(c.id, cb);
+            return h('tr', {}, h('td', {}, cb), h('td', {}, c.vendor), h('td', {}, c.title), h('td', {}, c.label), h('td', {}, `${c.have} → ${c.have + c.add}${c.detach ? ` (${c.detach} old off)` : ''}`)); })))));
+    }
+    const rep = h('input', { type: 'checkbox', id: 'img-replace' }); rep.checked = true; rep.addEventListener('change', changed);
     box.append(h('p', {}, h('label', {}, rep, ' Also take the old photos off the products (they are detached, not deleted, and Undo puts them back)')));
-    box.append(h('div', { class: 'row' }, h('s-button', { id: 'img-apply', variant: 'primary', on: { click: askConfirm } }, '')));
+    box.append(h('p', { id: 'img-sel', class: 'muted' }, ''));
+    box.append(h('div', { class: 'row' },
+      h('s-button', { id: 'img-dry', on: { click: () => run(true) } }, 'Dry run (changes nothing)'),
+      h('s-button', { id: 'img-apply', variant: 'primary', on: { click: askConfirm } }, 'Update the ticked products…'),
+      h('s-button', { id: 'img-log', hidden: true, on: { click: downloadLog } }, 'Download the log (Excel)')));
+    box.append(h('p', { id: 'img-dry-note', class: 'muted' }, 'First do a dry run: it shows and logs exactly what would happen. The update button works after a dry run of the same ticks.'));
+    box.append(h('div', { id: 'img-done' }));
     count();
   }
 
+  async function downloadLog() {
+    const token = await shopify.idToken();
+    const res = await fetch(`/api/images/log.csv?sessionId=${sessionId}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) return showError('There is no log to download yet.');
+    const a = h('a', { href: URL.createObjectURL(await res.blob()), download: `photo-update-log-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.csv` });
+    document.body.append(a); a.click(); a.remove();
+  }
+
+  async function run(dry) {
+    const ids = selected();
+    $('img-confirm').hidden = true;
+    try {
+      const { jobId } = await api('/api/images/apply', { method: 'POST', body: JSON.stringify({ sessionId, ids, replace: replaceOn(), dry, confirm: !dry }) });
+      const j = await poll(jobId, dry ? 'Dry run' : 'Updating photos');
+      if (!j.result) return;
+      const r = j.result, done = clear($('img-done'));
+      $('img-log').hidden = false;
+      if (dry) {
+        dryDone = true; count();
+        $('img-dry-note').textContent = '';
+        done.append(h('div', { class: 'status ok' }, h('span', {}, `Dry run finished, nothing was changed: ${plural(r.applied, 'product')} would get ${plural(r.added, 'photo')}${r.detached ? ` and have ${plural(r.detached, 'old photo')} taken off` : ''}. Download the log to check every photo, then press "Update the ticked products…".`)));
+      } else {
+        lastRunId = r.runId; dryDone = false; count();
+        done.append(h('div', { class: `status ${r.failed.length ? 'bad' : 'ok'}` }, h('span', {}, `${r.stopped ? 'Stopped early. ' : ''}Done: ${plural(r.added, 'photo')} added to ${plural(r.applied, 'product')}${r.detached ? `, ${plural(r.detached, 'old photo')} taken off` : ''}${r.failed.length ? `, ${plural(r.failed.length, 'product')} failed` : ''}.`)));
+        if (r.failed.length) done.append(h('ul', { class: 'warnlist' }, ...r.failed.map(f => h('li', {}, `${f.what}: ${f.message}`))));
+        if (r.runId) done.append(h('div', { class: 'row' }, h('s-button', { tone: 'critical', on: { click: () => askUndo(r.runId) } }, 'Undo this run…'), h('a', { href: '/runs' }, 'All runs')));
+      }
+    } catch (e) { showError(e.message); }
+  }
+
   function askConfirm() {
-    const ids = [...boxes].filter(([, b]) => b.checked).map(([id]) => id);
-    const sel = data.changes.filter(c => ids.includes(c.id)), total = sel.reduce((a, c) => a + c.add, 0);
-    const replace = $('img-replace') && $('img-replace').checked, old = replace ? sel.reduce((a, c) => a + c.detach, 0) : 0;
+    const ids = selected(), sel = data.changes.filter(c => ids.includes(c.id));
+    const total = sel.reduce((a, c) => a + c.add, 0), old = replaceOn() ? sel.reduce((a, c) => a + c.detach, 0) : 0;
     const box = clear($('img-confirm')); box.hidden = false;
-    box.append(h('p', {}, h('b', {}, `Add ${plural(total, 'photo')} to ${plural(ids.length, 'product')}? `), old ? `${plural(old, 'old photo')} will be taken off the products (kept in Shopify Files, not deleted). ` : 'No photo is taken off. ', 'You can undo this from the Runs page.'),
-      h('div', { class: 'row' }, h('s-button', { variant: 'primary', on: { click: () => apply(ids, replace) } }, 'Yes, add the photos'), h('s-button', { on: { click: () => { box.hidden = true; } } }, 'Cancel')));
+    box.append(h('p', {}, h('b', {}, `Add ${plural(total, 'photo')} to ${plural(ids.length, 'product')}? `), old ? `${plural(old, 'old photo')} will be taken off the products (kept in Shopify Files, not deleted). ` : 'No photo is taken off. ', 'You can undo this run.'),
+      h('div', { class: 'row' }, h('s-button', { variant: 'primary', on: { click: () => run(false) } }, 'Yes, update the photos'), h('s-button', { on: { click: () => { box.hidden = true; } } }, 'Cancel')));
     box.scrollIntoView({ block: 'center' });
   }
 
-  async function apply(ids, replace) {
+  async function askUndo(runId) {
+    const p = await api(`/api/import/undo-preview?runId=${runId}`);
+    const box = clear($('img-confirm')); box.hidden = false;
+    box.append(h('p', {}, h('b', {}, 'Undo this photo update? '), 'This will: ', p.kinds.join('; '), '.'),
+      h('div', { class: 'row' }, h('s-button', { tone: 'critical', variant: 'primary', on: { click: () => doUndo(runId) } }, 'Yes, undo it'), h('s-button', { on: { click: () => { box.hidden = true; } } }, 'Cancel')));
+    box.scrollIntoView({ block: 'center' });
+  }
+  async function doUndo(runId) {
     $('img-confirm').hidden = true;
     try {
-      const { jobId } = await api('/api/images/apply', { method: 'POST', body: JSON.stringify({ sessionId, ids, replace: !!replace, confirm: true }) });
-      const j = await poll(jobId, 'Adding photos');
-      const box = clear($('img-result'));
-      if (j.result) {
-        box.append(h('p', {}, h('b', {}, `Done: ${plural(j.result.added, 'photo')} added to ${plural(j.result.applied, 'product')}${j.result.detached ? `, ${plural(j.result.detached, 'old photo')} taken off` : ''}.`), j.result.stopped ? ' (stopped early)' : '', ' ', h('a', { href: '/runs' }, 'Undo from the Runs page')));
-        if (j.result.failed.length) box.append(h('ul', { class: 'warnlist' }, ...j.result.failed.map(f => h('li', {}, `${f.what}: ${f.message}`))));
-      }
+      const { jobId } = await api('/api/import/undo', { method: 'POST', body: JSON.stringify({ runId, confirm: true }) });
+      const j = await poll(jobId, 'Undoing');
+      if (j.result) clear($('img-done')).append(h('div', { class: `status ${j.result.failed?.length ? 'bad' : 'ok'}` }, h('span', {}, `Undone: ${j.result.undone} step${j.result.undone === 1 ? '' : 's'}${j.result.failed?.length ? `, ${j.result.failed.length} failed: ${j.result.failed.slice(0, 3).join('; ')}` : ''}.`)));
     } catch (e) { showError(e.message); }
   }
 
