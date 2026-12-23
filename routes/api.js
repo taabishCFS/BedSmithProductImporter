@@ -29,5 +29,6 @@ router.get('/me', async (req, res, next) => {
 });
 
 router.use('/import', require('./import'));
+router.use('/images', require('./images'));
 
 module.exports = router;

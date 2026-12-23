@@ -1,0 +1,19 @@
+    <s-section heading="Update photos for a brand">
+      <s-paragraph>Only photos change. Nothing else on the product is touched, no photo is ever deleted, and every run can be undone from the Runs page.</s-paragraph>
+      <div class="drop" id="img-drop">
+        <p><b>Drag the brand's photo files here</b></p>
+        <p>or</p>
+        <s-button id="img-choose" variant="primary">Choose files</s-button>
+        <input type="file" id="img-files" multiple accept=".csv,text/csv" hidden>
+        <p class="muted">Add the CFS <b>Products</b> file (it holds each main photo), and the <b>Shopify export</b> or a <b>gallery file with full photo links</b> (it holds the gallery photos). The app works out which file is which.</p>
+      </div>
+      <div id="img-status" class="status" role="status" aria-live="polite" hidden></div>
+      <div id="img-files-list"></div>
+      <div id="img-brand" class="row" hidden>
+        <label>Brand name in Shopify (vendor): <input id="img-vendor" type="text" style="min-width:220px"></label>
+        <s-button id="img-compare" variant="primary">Compare with the store</s-button>
+      </div>
+      <div id="img-job" hidden></div>
+      <div id="img-result"></div>
+      <div id="img-confirm" class="q" hidden></div>
+    </s-section>

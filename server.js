@@ -27,6 +27,7 @@ app.get('/health', (req, res) => res.json({ status: 'ok', time: new Date().toISO
 const PAGES = [
   { path: '/', view: 'import', title: 'Import brand', script: 'import.js' },
   { path: '/update', view: 'update', title: 'Update brand', script: 'update.js' },
+  { path: '/images', view: 'images', title: 'Images', script: 'images.js' },
   { path: '/fabrics', view: 'fabrics', title: 'Fabrics', script: 'fabrics.js' },
   { path: '/collections', view: 'collections', title: 'Collections' },
   { path: '/review', view: 'review', title: 'Review' },
