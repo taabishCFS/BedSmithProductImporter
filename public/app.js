@@ -41,3 +41,19 @@ async function checkConnection() {
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', checkConnection);
 else checkConnection();
+
+
+/** Save a run's undo file to the computer (the server's copy is lost when Render restarts). Returns the file name, or null. */
+async function downloadRunFile(runId) {
+  try {
+    if (!runId) return null;
+    const token = await shopify.idToken();
+    const res = await fetch(`/api/import/run-file?runId=${encodeURIComponent(runId)}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) return null;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = `undo-${runId}.json`;
+    document.body.append(a); a.click(); a.remove();
+    return a.download;
+  } catch (_) { return null; }
+}

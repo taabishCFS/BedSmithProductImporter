@@ -1,5 +1,11 @@
     <s-section heading="Runs">
       <s-paragraph>Every create, activate and publish run, with Undo. Undo removes only what that run made and puts back what it changed. It never touches anything that was in the store before.</s-paragraph>
+      <div class="q">
+        <b>Undo an older run from its file</b>
+        <p class="muted">Every live run saves an undo file on your computer when it finishes. If the server was restarted and a run is missing from the list, upload its file here, then press Undo.</p>
+        <div class="row"><input type="file" id="run-file" accept=".json,application/json"><s-button id="run-upload">Upload run file</s-button></div>
+        <div id="run-upload-note" class="muted"></div>
+      </div>
       <div id="runs-list"><span class="muted">Loading…</span></div>
       <div id="undo-confirm" class="q" hidden></div>
       <div id="undo-job" hidden></div>

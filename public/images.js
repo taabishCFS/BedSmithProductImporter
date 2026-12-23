@@ -182,6 +182,7 @@
         lastRunId = r.runId; dryDone = false; count();
         done.append(h('div', { class: `status ${r.failed.length ? 'bad' : 'ok'}` }, h('span', {}, `${r.stopped ? 'Stopped early. ' : ''}Done: ${plural(r.added, 'photo')} added to ${plural(r.applied, 'product')}${r.detached ? `, ${plural(r.detached, 'old photo')} taken off` : ''}${r.failed.length ? `, ${plural(r.failed.length, 'product')} failed` : ''}.`)));
         if (r.failed.length) done.append(h('ul', { class: 'warnlist' }, ...r.failed.map(f => h('li', {}, `${f.what}: ${f.message}`))));
+        if (r.runId) downloadRunFile(r.runId).then(f => { done.append(h('p', { class: f ? 'muted' : 'warnlist' }, f ? `The undo file ${f} was saved to your computer. Keep it: you can upload it on the Runs page later to undo this run, even after the server restarts.` : 'The undo file could not be downloaded: use "Download undo file" on the Runs page.')); });
         if (r.runId) done.append(h('div', { class: 'row' }, h('s-button', { tone: 'critical', on: { click: () => askUndo(r.runId) } }, 'Undo this run…'), h('a', { href: '/runs' }, 'All runs')));
       }
     } catch (e) { showError(e.message); }

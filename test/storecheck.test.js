@@ -75,3 +75,21 @@ test('store check refuses to run while size questions are unanswered', async () 
   const r = await fetch(`${base}/api/import/store-check`, { method: 'POST', headers: { ...auth(), 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 'nope' }) });
   assert.strictEqual(r.status, 404);
 });
+
+test('an undo file can be downloaded, and uploaded again after the server lost it', async () => {
+  const run = undoLog.startRun('update-images', 'Test: photos on 1 product', 'test');
+  undoLog.add(run, { type: 'media-added', id: 'gid://shopify/MediaImage/1', productId: 'gid://shopify/Product/1', handle: 'x' });
+  undoLog.save(run);
+  const file = await (await fetch(`${base}/api/import/run-file?runId=${run.id}`, { headers: auth() })).json();
+  assert.strictEqual(file.entries.length, 1);
+  fs.unlinkSync(undoLog.file(run.id));                                   // Render restarted: the server copy is gone
+  let list = await (await fetch(`${base}/api/import/runs`, { headers: auth() })).json();
+  assert.ok(!list.runs.some(r => r.id === run.id));
+  const up = await post('/api/import/run-upload', file);
+  assert.strictEqual(up.id, run.id);
+  list = await (await fetch(`${base}/api/import/runs`, { headers: auth() })).json();
+  assert.ok(list.runs.some(r => r.id === run.id && r.kind === 'update-images'));
+  const bad = await fetch(`${base}/api/import/run-upload`, { method: 'POST', headers: { ...auth(), 'Content-Type': 'application/json' }, body: JSON.stringify({ nope: 1 }) });
+  assert.strictEqual(bad.status, 400);
+  fs.unlinkSync(undoLog.file(run.id));
+});

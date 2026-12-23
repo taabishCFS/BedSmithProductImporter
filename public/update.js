@@ -82,8 +82,9 @@
     const j = await poll(jobId, 'Updating');
     if (j.result) {
       const o = j.result;
-      $('up-job').append(h('div', { class: 'q' }, h('b', {}, o.stopped ? 'Stopped. ' : 'Done. '), `${plural(o.applied, 'update')} applied${o.created ? `, ${o.created.products} new products, ${o.created.fabrics} new fabrics, ${o.created.collections} new collections` : ''}. Run ${o.runId} (Runs page has Undo).`,
+      $('up-job').append(h('div', { class: 'q' }, h('b', {}, o.stopped ? 'Stopped. ' : 'Done. '), `${plural(o.applied, 'update')} applied${o.created ? `, ${o.created.products} new products, ${o.created.fabrics} new fabrics, ${o.created.collections} new collections` : ''}. Run ${o.runId} (Runs page has Undo). The undo file was saved to your computer: keep it.`,
         o.failed.length ? h('ul', { class: 'warnlist' }, ...o.failed.slice(0, 10).map(f => h('li', {}, `${f.what}: ${f.message}`))) : null));
+      downloadRunFile(o.runId);
       clear($('up-result')).append(h('p', { class: 'muted' }, 'Press "Compare with the store" again to see what is left.'));
     }
   }

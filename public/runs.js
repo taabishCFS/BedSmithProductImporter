@@ -16,7 +16,7 @@
     if (!runs.length) { box.append(h('span', { class: 'muted' }, 'No runs on this server yet. (Render clears them when it restarts: download run files to keep them.)')); return; }
     box.append(h('table', { class: 'grid' }, h('tr', {}, ...['When', 'Run', 'What', 'Changes', 'Undone', ''].map(x => h('th', {}, x))),
       ...runs.map(r => h('tr', {}, h('td', {}, new Date(r.createdAt).toLocaleString()), h('td', {}, KIND[r.kind] || r.kind), h('td', {}, r.label), h('td', {}, r.changes), h('td', {}, `${r.undone} of ${r.changes}`),
-        h('td', {}, r.undone < r.changes ? h('s-button', { on: { click: () => ask(r).catch(e => showError(e.message)) } }, 'Undo…') : '')))));
+        h('td', {}, r.undone < r.changes ? h('s-button', { on: { click: () => ask(r).catch(e => showError(e.message)) } }, 'Undo…') : '', ' ', h('s-button', { on: { click: () => downloadRunFile(r.id) } }, 'Download undo file'))))));
   }
 
   async function ask(r) {
@@ -43,4 +43,14 @@
   }
 
   load().catch(e => showError(e.message));
+  $('run-upload').addEventListener('click', async () => {
+    const f = $('run-file').files[0], note = $('run-upload-note');
+    if (!f) { note.textContent = 'Choose an undo file first.'; return; }
+    try {
+      const r = await api('/api/import/run-upload', { method: 'POST', body: await f.text() });
+      note.textContent = `Loaded: ${r.label} (${r.changes} changes, ${r.undone} already undone). It is in the list below.`;
+      $('run-file').value = '';
+      await load();
+    } catch (e) { note.textContent = ''; showError(e.message); }
+  });
 })();

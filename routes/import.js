@@ -459,6 +459,14 @@ router.post('/stop', express.json(), (req, res) => { const j = jobs.get(req.body
 
 // Runs page: list, preview an undo, undo
 router.get('/runs', (req, res) => res.json({ runs: undoLog.list() }));
+// Put a saved run file back on the server (Render clears its disk when it restarts) so it can be undone
+router.post('/run-upload', express.json({ limit: '30mb' }), (req, res, next) => {
+  try {
+    const r = undoLog.importRun(req.body);
+    res.json({ ok: true, id: r.id, label: r.label, changes: r.entries.length, undone: r.entries.filter(e => e.undoneAt).length });
+  } catch (err) { err.status = 400; next(err); }
+});
+
 router.get('/run-file', (req, res) => { const r = undoLog.load(req.query.runId); if (!r) return res.status(404).json({ error: 'Run not found' }); res.set('Content-Disposition', `attachment; filename="${r.id}.json"`).json(r); });
 router.get('/undo-preview', (req, res) => { const r = undoLog.load(req.query.runId); if (!r) return res.status(404).json({ error: 'Run not found' }); res.json(undo.preview(r)); });
 router.post('/undo', express.json(), (req, res, next) => {

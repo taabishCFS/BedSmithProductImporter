@@ -387,7 +387,8 @@
       $('job-panel').append(h('div', { class: 'q' }, h('b', {}, o.stopped ? 'Stopped. ' : 'Done. '),
         `Created: ${plural(c.products, 'draft product')}, ${plural(c.fabrics, 'fabric')}, ${plural(c.samples, 'sample variant')}, ${plural(c.collections, 'collection')}${c.adopted ? `, ${c.adopted} existing collections linked` : ''}. Run ${o.runId} (Runs page has Undo).`,
         o.failed.length ? h('ul', { class: 'warnlist' }, ...o.failed.slice(0, 10).map(f => h('li', {}, `${f.what}: ${f.message}`))) : null,
-        h('p', { class: 'muted' }, 'Check the drafts in Shopify admin, then go to step 5.')));
+        h('p', { class: 'muted' }, 'Check the drafts in Shopify admin, then go to step 5. The undo file was saved to your computer: keep it to undo this run later (Runs page).')));
+      downloadRunFile(o.runId);
     }
   }
 
@@ -425,6 +426,7 @@
       const o = j.result;
       $('live-job').append(h('div', { class: 'q' }, h('b', {}, 'Done. '), kind === 'activate' ? `${o.activated} of ${o.total} products are active (${o.published} on the Online Store).` : `${o.published} of ${o.total} collections published.`,
         ` Run ${o.runId}.`, o.failed.length ? h('ul', { class: 'warnlist' }, ...o.failed.slice(0, 10).map(f => h('li', {}, `${f.title}: ${f.message}`))) : null));
+      downloadRunFile(o.runId);
       checkLive().catch(() => {});
     }
   }
