@@ -35,7 +35,7 @@ test('the Shopify export gives the photo links; the Products file sets the main 
   assert.ok(!r2.gallery.includes(U('b')));
 });
 
-test('diff: adds missing photos, fixes the main photo and order, leaves complete products alone, never removes', () => {
+test('diff: adds missing photos, fixes the main photo and order, leaves complete products alone, only detaches old photos', () => {
   const byPid = new Map([
     ['1', { main: U('m'), gallery: [U('g1'), U('g2')], names: [], vendor: 'A' }],
     ['2', { main: U('m'), gallery: [U('g1')], names: [], vendor: 'A' }],
@@ -45,6 +45,8 @@ test('diff: adds missing photos, fixes the main photo and order, leaves complete
   ]);
   const d = diffImages({ byPid, products: [prod('1', ['m']), prod('2', ['m', 'g1']), prod('3', ['g1', 'm']), prod('5', ['x'])] });
   assert.deepStrictEqual(d.changes.map(c => [c.pid, c.add.length, c.mainChange, c.reorder]), [['1', 2, false, true], ['3', 0, true, true]]);
+  const old = diffImages({ byPid: new Map([['1', { main: U('m'), gallery: [], names: [] }]]), products: [prod('1', ['m', 'old1', 'old2'])] }).changes[0];
+  assert.deepStrictEqual([old.add.length, old.detachIds.length], [0, 2]);   // old photos are listed to detach, nothing is deleted
   assert.deepStrictEqual(d.upToDate, ['P2']);
   assert.deepStrictEqual(d.noPhotosInFiles.map(x => x.pid), ['5']);
   assert.deepStrictEqual(d.notInStore.sort(), ['4', '9']);

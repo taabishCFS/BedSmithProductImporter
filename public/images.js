@@ -74,7 +74,7 @@
     } catch (e) { showError(e.message); }
   }
 
-  function count() { const n = [...boxes.values()].filter(b => b.checked).length; $('img-apply') && ($('img-apply').textContent = `Add photos to ${plural(n, 'product')}…`, $('img-apply').disabled = !n); }
+  function count() { const n = [...boxes.values()].filter(b => b.checked).length; $('img-apply') && ($('img-apply').textContent = `Update photos on ${plural(n, 'product')}…`, $('img-apply').disabled = !n); }
 
   function render() {
     const d = data, box = clear($('img-result'));
@@ -90,28 +90,31 @@
     box.append(h('div', { class: 'scroll' }, h('table', { class: 'grid' },
       h('tr', {}, h('th', {}, all), h('th', {}, 'Product'), h('th', {}, 'Change'), h('th', {}, 'Photos now → after')),
       ...d.changes.map(c => { const cb = h('input', { type: 'checkbox' }); cb.checked = true; cb.addEventListener('change', count); boxes.set(c.id, cb);
-        return h('tr', {}, h('td', {}, cb), h('td', {}, c.title), h('td', {}, c.label), h('td', {}, `${c.have} → ${c.have + c.add}`)); }))));
+        return h('tr', {}, h('td', {}, cb), h('td', {}, c.title), h('td', {}, c.label), h('td', {}, `${c.have} → ${c.have + c.add}${c.detach ? ` (old photos: ${c.detach} to take off)` : ''}`)); }))));
+    const rep = h('input', { type: 'checkbox', id: 'img-replace' }); rep.checked = true; rep.addEventListener('change', count);
+    box.append(h('p', {}, h('label', {}, rep, ' Also take the old photos off the products (they are detached, not deleted, and Undo puts them back)')));
     box.append(h('div', { class: 'row' }, h('s-button', { id: 'img-apply', variant: 'primary', on: { click: askConfirm } }, '')));
     count();
   }
 
   function askConfirm() {
     const ids = [...boxes].filter(([, b]) => b.checked).map(([id]) => id);
-    const total = data.changes.filter(c => ids.includes(c.id)).reduce((a, c) => a + c.add, 0);
+    const sel = data.changes.filter(c => ids.includes(c.id)), total = sel.reduce((a, c) => a + c.add, 0);
+    const replace = $('img-replace') && $('img-replace').checked, old = replace ? sel.reduce((a, c) => a + c.detach, 0) : 0;
     const box = clear($('img-confirm')); box.hidden = false;
-    box.append(h('p', {}, h('b', {}, `Add ${plural(total, 'photo')} to ${plural(ids.length, 'product')}? `), 'Nothing is removed from any product. You can undo this from the Runs page.'),
-      h('div', { class: 'row' }, h('s-button', { variant: 'primary', on: { click: () => apply(ids) } }, 'Yes, add the photos'), h('s-button', { on: { click: () => { box.hidden = true; } } }, 'Cancel')));
+    box.append(h('p', {}, h('b', {}, `Add ${plural(total, 'photo')} to ${plural(ids.length, 'product')}? `), old ? `${plural(old, 'old photo')} will be taken off the products (kept in Shopify Files, not deleted). ` : 'No photo is taken off. ', 'You can undo this from the Runs page.'),
+      h('div', { class: 'row' }, h('s-button', { variant: 'primary', on: { click: () => apply(ids, replace) } }, 'Yes, add the photos'), h('s-button', { on: { click: () => { box.hidden = true; } } }, 'Cancel')));
     box.scrollIntoView({ block: 'center' });
   }
 
-  async function apply(ids) {
+  async function apply(ids, replace) {
     $('img-confirm').hidden = true;
     try {
-      const { jobId } = await api('/api/images/apply', { method: 'POST', body: JSON.stringify({ sessionId, ids, confirm: true }) });
+      const { jobId } = await api('/api/images/apply', { method: 'POST', body: JSON.stringify({ sessionId, ids, replace: !!replace, confirm: true }) });
       const j = await poll(jobId, 'Adding photos');
       const box = clear($('img-result'));
       if (j.result) {
-        box.append(h('p', {}, h('b', {}, `Done: ${plural(j.result.added, 'photo')} added to ${plural(j.result.applied, 'product')}.`), j.result.stopped ? ' (stopped early)' : '', ' ', h('a', { href: '/runs' }, 'Undo from the Runs page')));
+        box.append(h('p', {}, h('b', {}, `Done: ${plural(j.result.added, 'photo')} added to ${plural(j.result.applied, 'product')}${j.result.detached ? `, ${plural(j.result.detached, 'old photo')} taken off` : ''}.`), j.result.stopped ? ' (stopped early)' : '', ' ', h('a', { href: '/runs' }, 'Undo from the Runs page')));
         if (j.result.failed.length) box.append(h('ul', { class: 'warnlist' }, ...j.result.failed.map(f => h('li', {}, `${f.what}: ${f.message}`))));
       }
     } catch (e) { showError(e.message); }

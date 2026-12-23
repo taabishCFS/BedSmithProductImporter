@@ -1,11 +1,11 @@
     <s-section heading="Update photos for a brand">
-      <s-paragraph>Only photos change. Nothing else on the product is touched, no photo is ever deleted, and every run can be undone from the Runs page.</s-paragraph>
+      <s-paragraph>Only photos change. Nothing else on the product is touched. New photos are added first; old ones are only taken off the product (kept in Shopify Files, never deleted). Every run can be undone from the Runs page.</s-paragraph>
       <div class="drop" id="img-drop">
         <p><b>Drag the brand's photo files here</b></p>
         <p>or</p>
         <s-button id="img-choose" variant="primary">Choose files</s-button>
         <input type="file" id="img-files" multiple accept=".csv,text/csv" hidden>
-        <p class="muted">Add the CFS <b>Products</b> file (it holds each main photo), and the <b>Shopify export</b> or a <b>gallery file with full photo links</b> (it holds the gallery photos). The app works out which file is which.</p>
+        <p class="muted">Add the <b>CFS gallery feed</b> (<code>cronItemGalleryUrls…csv</code>: full photo links for every product, main photo and gallery). You can also add the CFS <b>Products</b> file for the main photos, or the <b>Shopify export</b>. Gallery files that list only file names are used for a count check only. The app works out which file is which.</p>
       </div>
       <div id="img-status" class="status" role="status" aria-live="polite" hidden></div>
       <div id="img-files-list"></div>

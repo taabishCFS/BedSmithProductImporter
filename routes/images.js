@@ -85,10 +85,10 @@ router.post('/preview', express.json({ limit: '1mb' }), (req, res, next) => {
         const bad = c.add.filter(u => status.get(u) === false);
         if (bad.length) { broken.push({ title: c.title, urls: bad }); c.add = c.add.filter(u => !bad.includes(u)); c.want = c.want.filter(u => !bad.includes(u)); }
       }
-      diff.changes = diff.changes.filter(c => c.add.length || c.reorder);
+      diff.changes = diff.changes.filter(c => c.add.length || c.reorder || c.detachIds.length);
       s.diff = { ...diff, at: Date.now() };
       return { inStore: products.length, upToDate: diff.upToDate.length, noPhotosInFiles: diff.noPhotosInFiles.length, notInStore: diff.notInStore.length, mismatched: diff.mismatched.slice(0, 20), broken,
-        changes: diff.changes.map(c => ({ id: c.id, title: c.title, handle: c.handle, label: c.label, add: c.add.length, have: c.haveCount, want: c.want.length, mainChange: c.mainChange })) };
+        changes: diff.changes.map(c => ({ id: c.id, title: c.title, handle: c.handle, label: c.label, add: c.add.length, detach: c.detachIds.length, have: c.haveCount, want: c.want.length, mainChange: c.mainChange })) };
     });
     res.json({ jobId: job.id });
   } catch (err) { next(err); }
@@ -105,10 +105,10 @@ router.post('/apply', express.json({ limit: '1mb' }), (req, res, next) => {
     const job = jobs.start('images', async j => {
       const run = undoLog.startRun('update-images', `${s.vendor}: photos on ${selected.size} products`, s.vendor.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
       j.runId = run.id;
-      const out = await applyImages({ diff: d, selected, getClient, run, ctx: { onStep: t => j.step(t), onProgress: p => j.progress(p), shouldStop: () => j.stopRequested } });
+      const out = await applyImages({ diff: d, selected, getClient, run, replace: !!req.body.replace, ctx: { onStep: t => j.step(t), onProgress: p => j.progress(p), shouldStop: () => j.stopRequested } });
       undoLog.save(run);
       s.diff = null;
-      return { runId: run.id, applied: out.applied, added: out.added, failed: out.failed, stopped: out.stopped };
+      return { runId: run.id, applied: out.applied, added: out.added, detached: out.detached, failed: out.failed, stopped: out.stopped };
     });
     res.json({ jobId: job.id });
   } catch (err) { next(err); }
