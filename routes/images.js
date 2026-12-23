@@ -10,7 +10,7 @@ const crypto = require('crypto');
 const multer = require('multer');
 const { readCsv } = require('../lib/cfs/csv');
 const { readImageFiles } = require('../lib/images/read');
-const { diffImages } = require('../lib/images/diff');
+const { diffImages, photosOf } = require('../lib/images/diff');
 const { applyImages } = require('../lib/images/apply');
 const { checkPhotos } = require('../lib/create/photos');
 const { createGql } = require('../utils/shopifyGql');
@@ -108,10 +108,11 @@ router.post('/preview', express.json({ limit: '1mb' }), (req, res, next) => {
         const update = diff.changes.filter(c => c.vendor === v).length;
         const same = diff.upToDate.filter(x => x.vendor === v).length;
         const none = diff.noPhotosInFiles.filter(x => x.vendor === v).length;
-        return { vendor: v, inStore, update, same, none };
+        const mine = diff.changes.filter(c => c.vendor === v);
+        return { vendor: v, inStore, update, same, none, uploads: mine.reduce((a, c) => a + c.add.length, 0), reused: mine.reduce((a, c) => a + (c.want.length - c.add.length), 0), detach: mine.reduce((a, c) => a + c.detachIds.length, 0) };
       });
       return { brands, inStore: products.length, update: diff.changes.length, same: diff.upToDate.length, none: diff.noPhotosInFiles.length, mismatched: diff.mismatched.slice(0, 20), broken,
-        changes: diff.changes.map(c => ({ id: c.id, vendor: c.vendor, title: c.title, handle: c.handle, label: c.label, add: c.add.length, detach: c.detachIds.length, have: c.haveCount, want: c.want.length, mainChange: c.mainChange })) };
+        changes: diff.changes.map(c => ({ id: c.id, vendor: c.vendor, title: c.title, handle: c.handle, label: c.label, add: c.add.length, reuse: c.want.length - c.add.length, detach: c.detachIds.length, have: c.haveCount, want: c.want.length, mainChange: c.mainChange, photos: photosOf(c) })) };
     });
     res.json({ jobId: job.id });
   } catch (err) { next(err); }

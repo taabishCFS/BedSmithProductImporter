@@ -71,6 +71,14 @@ test('dry run: nothing is sent, and the log lists every photo that would be adde
   const diff = diffImages({ byPid, products: [p] });
   const out = await applyImages({ diff, selected: new Set(['img:1']), replace: true, dry: true, getClient: async () => { throw new Error('a dry run must not touch the store'); }, run: null });
   assert.deepStrictEqual([out.applied, out.added, out.detached, out.failed.length], [1, 1, 1, 0]);
-  assert.deepStrictEqual(out.log.map(r => [r.mode, r.brand, r.action]), [['Dry run', 'Bed Monkey', 'Add photo'], ['Dry run', 'Bed Monkey', 'Put photos in order'], ['Dry run', 'Bed Monkey', 'Take old photo off']]);
-  assert.ok(out.log[2].photo.includes('old'));
+  assert.deepStrictEqual(out.log.map(r => [r.mode, r.brand, r.action]), [['Dry run', 'Bed Monkey', 'Reuse photo'], ['Dry run', 'Bed Monkey', 'Add photo'], ['Dry run', 'Bed Monkey', 'Put photos in order'], ['Dry run', 'Bed Monkey', 'Take old photo off']]);
+  assert.ok(out.log[3].photo.includes('old'));
+});
+
+test('per-photo plan: reuse, upload and detach, in the order the product will have', () => {
+  const { photosOf } = require('../lib/images/diff');
+  const byPid = new Map([['1', { main: U('m'), gallery: [U('g1')], names: [], vendor: 'A' }]]);
+  const c = diffImages({ byPid, products: [prod('1', ['m', 'old'])] }).changes[0];
+  assert.deepStrictEqual(photosOf(c).map(p => p.action), ['reuse', 'upload', 'detach']);
+  assert.ok(photosOf(c)[0].url.includes('cdn.shopify.com'));   // a reused photo shows the store's copy
 });

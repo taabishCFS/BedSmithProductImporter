@@ -98,7 +98,8 @@
   function count() {
     const ids = selected(), sel = data.changes.filter(c => ids.includes(c.id));
     const add = sel.reduce((a, c) => a + c.add, 0), old = replaceOn() ? sel.reduce((a, c) => a + c.detach, 0) : 0;
-    $('img-sel').textContent = `${plural(ids.length, 'product')} ticked: ${plural(add, 'photo')} to add${replaceOn() ? `, ${plural(old, 'old photo')} to take off` : ''}.`;
+    const reuse = sel.reduce((a, c) => a + c.reuse, 0);
+    $('img-sel').textContent = `${plural(ids.length, 'product')} ticked: ${add} new upload${add === 1 ? '' : 's'}, ${reuse} reused${replaceOn() ? `, ${old} to take off` : ''}.`;
     $('img-dry').disabled = !ids.length;
     $('img-apply').disabled = !ids.length || !dryDone;
     for (const [v, all] of vBoxes) { const mine = data.changes.filter(c => c.vendor === v); const n = mine.filter(c => boxes.get(c.id).checked).length; all.checked = n === mine.length && n > 0; all.indeterminate = n > 0 && n < mine.length; }
@@ -106,14 +107,24 @@
   }
   function changed() { dryDone = false; $('img-dry-note').textContent = ''; count(); }
 
+  // one line per photo, like the variant sync tool: REUSE (already there), UPLOAD (new), DETACH (old, taken off)
+  const BADGE = { reuse: ['REUSE', '#1a7f37'], upload: ['UPLOAD', '#005bd3'], detach: ['TAKE OFF', '#b42318'] };
+  function photoList(c) {
+    return h('div', {}, ...c.photos.map((p, i) => { const [t, col] = BADGE[p.action];
+      return h('div', { style: 'display:flex;align-items:center;gap:10px;margin:3px 0' },
+        h('span', { style: `color:${col};font-weight:600;min-width:64px;font-size:12px` }, t),
+        p.url ? h('img', { src: p.url, loading: 'lazy', style: 'width:44px;height:44px;object-fit:cover;border-radius:4px;border:1px solid #ddd' }) : null,
+        h('span', { class: 'muted' }, p.action === 'detach' ? 'old photo' : `position ${i + 1}${i === 0 ? ' (main photo)' : ''}`)); }));
+  }
+
   function render() {
     const d = data, box = clear($('img-result'));
     boxes.clear(); vBoxes.clear(); dryDone = false; lastRunId = null;
     box.append(h('div', { class: `status ${d.update ? '' : 'ok'}` }, h('span', {}, d.update
-      ? `${plural(d.inStore, 'product')} checked: ${d.update} will be updated, ${d.same} will not change${d.none ? `, ${d.none} have no photos in the files and are left alone` : ''}.`
+      ? `${plural(d.inStore, 'product')} checked: ${d.update} will be updated (${d.brands.reduce((a, b) => a + b.uploads, 0)} new uploads, ${d.brands.reduce((a, b) => a + b.reused, 0)} photos reused, ${d.brands.reduce((a, b) => a + b.detach, 0)} old photos to take off), ${d.same} will not change${d.none ? `, ${d.none} have no photos in the files and are left alone` : ''}.`
       : `✓ ${plural(d.inStore, 'product')} checked: all of them already have their photos. Nothing to update.`)));
-    box.append(h('table', { class: 'grid' }, h('tr', {}, h('th', {}, 'Brand'), h('th', {}, 'Products in the store'), h('th', {}, 'Will be updated'), h('th', {}, 'Will not change'), h('th', {}, 'Not in the files')),
-      ...d.brands.map(b => h('tr', {}, h('td', {}, h('b', {}, b.vendor)), h('td', {}, b.inStore), h('td', {}, b.update ? h('b', {}, b.update) : 0), h('td', {}, b.same), h('td', {}, b.none)))));
+    box.append(h('table', { class: 'grid' }, h('tr', {}, h('th', {}, 'Brand'), h('th', {}, 'Products in the store'), h('th', {}, 'Will be updated'), h('th', {}, 'Will not change'), h('th', {}, 'New uploads'), h('th', {}, 'Reused'), h('th', {}, 'Old photos off'), h('th', {}, 'Not in the files')),
+      ...d.brands.map(b => h('tr', {}, h('td', {}, h('b', {}, b.vendor)), h('td', {}, b.inStore), h('td', {}, b.update ? h('b', {}, b.update) : 0), h('td', {}, b.same), h('td', {}, b.uploads), h('td', {}, b.reused), h('td', {}, b.detach), h('td', {}, b.none)))));
     if (d.mismatched.length) box.append(h('p', { class: 'warnlist' }, `The gallery file lists a different number of photos than the links for: ${d.mismatched.map(m => `${m.title} (${m.listed} listed, ${m.links} links)`).join('; ')}`));
     if (d.broken.length) box.append(h('p', { class: 'warnlist' }, `These photo links do not load and are skipped: ${d.broken.map(b => `${b.title} (${b.urls.length})`).join('; ')}`));
     if (!d.update) return;
@@ -127,9 +138,12 @@
       vAll.addEventListener('change', () => { for (const c of mine) boxes.get(c.id).checked = vAll.checked; changed(); });
       box.append(h('details', { open: true }, h('summary', {}, vAll, ' ', h('b', {}, b.vendor), h('span', { class: 'muted' }, `  ${b.update} to update, ${b.same} will not change`)),
         h('div', { class: 'scroll' }, h('table', { class: 'grid' },
-          h('tr', {}, h('th', {}, ''), h('th', {}, 'Brand'), h('th', {}, 'Product'), h('th', {}, 'What will happen'), h('th', {}, 'Photos now → after')),
-          ...mine.map(c => { const cb = h('input', { type: 'checkbox' }); cb.checked = true; cb.addEventListener('change', changed); boxes.set(c.id, cb);
-            return h('tr', {}, h('td', {}, cb), h('td', {}, c.vendor), h('td', {}, c.title), h('td', {}, c.label), h('td', {}, `${c.have} → ${c.have + c.add}${c.detach ? ` (${c.detach} old off)` : ''}`)); })))));
+          h('tr', {}, h('th', {}, ''), h('th', {}, 'Brand'), h('th', {}, 'Product'), h('th', {}, 'New uploads'), h('th', {}, 'Reused'), h('th', {}, 'Taken off'), h('th', {}, 'Photos now → after')),
+          ...mine.flatMap(c => { const cb = h('input', { type: 'checkbox' }); cb.checked = true; cb.addEventListener('change', changed); boxes.set(c.id, cb);
+            const detail = h('tr', { hidden: true }, h('td', {}), h('td', { colspan: 6 }, photoList(c)));
+            const toggle = h('a', { href: '#', on: { click: e => { e.preventDefault(); detail.hidden = !detail.hidden; toggle.textContent = detail.hidden ? 'Show photos' : 'Hide photos'; } } }, 'Show photos');
+            return [h('tr', {}, h('td', {}, cb), h('td', {}, c.vendor), h('td', {}, c.title, h('div', { class: 'muted' }, c.label, ' · ', toggle)),
+              h('td', {}, c.add ? h('b', {}, c.add) : 0), h('td', {}, c.reuse), h('td', {}, c.detach), h('td', {}, `${c.have} → ${c.have + c.add}`)), detail]; })))));
     }
     const rep = h('input', { type: 'checkbox', id: 'img-replace' }); rep.checked = true; rep.addEventListener('change', changed);
     box.append(h('p', {}, h('label', {}, rep, ' Also take the old photos off the products (they are detached, not deleted, and Undo puts them back)')));
